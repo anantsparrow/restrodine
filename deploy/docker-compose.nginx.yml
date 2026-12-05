@@ -1,0 +1,10 @@
+# For a server that already runs nginx on 80/443: Caddy stays off and nginx proxies to these local ports.
+#   docker compose -f docker-compose.yml -f docker-compose.nginx.yml up -d --build
+# Restaurants' own domains need Caddy's on-demand TLS, so they don't work in this mode.
+services:
+  caddy:
+    profiles: ["caddy"]
+  api:
+    ports: ["127.0.0.1:4861:8890"]
+  web:
+    ports: ["127.0.0.1:4860:3400"]
