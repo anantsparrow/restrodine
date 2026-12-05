@@ -5,16 +5,21 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AccentButton, Notice, Sheet, Stepper, startPayment } from "@/components/guest";
 import { IconSearch } from "@/components/icons";
 import { DietMark } from "@/components/menu-bits";
+import { CategoryTab, Dish, DishList, MenuHeader, SectionTitle } from "@/components/menu-view";
+import { menuTheme, themeStyle } from "@/lib/menu-themes";
 import { api, ApiError } from "@/lib/client";
 import { money } from "@/lib/format";
 import { type CartLine, type GuestCheckout, type GuestMenu, onAccent, recentOrders, rememberOrder, useCart } from "@/lib/guest";
-import { type MenuItem, fromPrice } from "@/lib/menu";
+import type { MenuItem } from "@/lib/menu";
 import { ItemSheet } from "@/components/item-sheet";
 import { needsChoice, suggest } from "@/lib/suggest";
 
 function GuestMenuPage() {
   const { slug } = useParams<{ slug: string }>();
-  const table = useSearchParams().get("t") ?? "";
+  const params = useSearchParams();
+  const table = params.get("t") ?? "";
+  // ?theme= previews a theme from the settings page before it is saved; it changes nothing else.
+  const previewTheme = params.get("theme");
   const router = useRouter();
   const [data, setData] = useState<GuestMenu | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +67,15 @@ function GuestMenuPage() {
       .filter((c) => c.items.length);
   }, [data, q, vegOnly]);
 
+  const theme = menuTheme(previewTheme ?? data?.restaurant.theme);
+  // The page behind the menu column (wide screens, overscroll) takes the theme's background too.
+  useEffect(() => {
+    const el = document.documentElement;
+    const prev = el.style.background;
+    el.style.background = theme.vars.bg ?? "";
+    return () => { el.style.background = prev; };
+  }, [theme]);
+
   if (error) return <Notice title="This menu isn't available" text={error} />;
   if (!data) return <MenuSkeleton />;
 
@@ -72,27 +86,8 @@ function GuestMenuPage() {
   const canOrder = ordering.open;
 
   return (
-    <div className="mx-auto min-h-dvh max-w-[640px] bg-bg pb-32" style={{ ["--accent" as string]: accent }}>
-      <header>
-        {r.coverUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={r.coverUrl} alt="" className="aspect-[16/7] w-full object-cover" />
-        ) : (
-          <div className="h-16" style={{ background: accent }} />
-        )}
-        <div className="px-5 pt-4">
-          <div className="flex items-start gap-3">
-            {r.logoUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={r.logoUrl} alt="" className={`size-14 shrink-0 rounded-xl bg-bg object-cover ring-1 ring-line ${r.coverUrl ? "-mt-10 shadow-card ring-4 ring-bg" : ""}`} />
-            )}
-            <div className="min-w-0 flex-1">
-              <h1 className="text-[22px] leading-tight font-semibold text-heading">{r.name}</h1>
-              {r.address && <p className="mt-0.5 truncate text-[13px] text-muted">{r.address}</p>}
-            </div>
-            {data.table && <span className="shrink-0 rounded-full px-3 py-1 text-[13px] font-semibold" style={{ background: `${accent}1a`, color: accent }}>Table {data.table}</span>}
-          </div>
-          {r.welcome && <p className="mt-3 text-sm text-ink">{r.welcome}</p>}
+    <div className="mx-auto min-h-dvh max-w-[640px] bg-bg pb-32 text-ink" style={themeStyle(theme, accent)}>
+      <MenuHeader theme={theme} r={r} accent={accent} table={data.table}>
           {!canOrder && <p className="mt-3 rounded-lg bg-subtle px-3 py-2.5 text-[13px] text-muted">{ordering.reason}</p>}
           {(data.booking || (canOrder && ordering.delivery)) && (
             <div className="mt-3 flex flex-wrap gap-2 text-[13px]">
@@ -107,8 +102,7 @@ function GuestMenuPage() {
               ))}
             </div>
           )}
-        </div>
-      </header>
+      </MenuHeader>
 
       <div className="sticky top-0 z-20 mt-4 border-b border-line bg-bg/95 backdrop-blur">
         <div className="flex items-center gap-2 px-5 pt-3">
@@ -124,11 +118,8 @@ function GuestMenuPage() {
         </div>
         <div ref={tabs} className="no-scrollbar flex gap-1 overflow-x-auto px-4 py-2">
           {cats.map((c) => (
-            <a key={c.id} data-tab={c.id} href={`#cat-${c.id}`} onClick={(e) => { e.preventDefault(); document.getElementById(`cat-${c.id}`)?.scrollIntoView({ behavior: "smooth" }); }}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-[13px] font-medium whitespace-nowrap ${activeCat === c.id ? "" : "text-muted"}`}
-              style={activeCat === c.id ? { background: accent, color: ink } : undefined}>
-              {c.name}
-            </a>
+            <CategoryTab key={c.id} theme={theme} tabId={c.id} name={c.name} active={activeCat === c.id} accent={accent}
+              onClick={() => document.getElementById(`cat-${c.id}`)?.scrollIntoView({ behavior: "smooth" })} />
           ))}
         </div>
       </div>
@@ -137,37 +128,13 @@ function GuestMenuPage() {
         {cats.length === 0 && <p className="px-5 py-16 text-center text-sm text-muted">{q || vegOnly ? "Nothing matches. Try another word." : "The menu is being updated. Please ask your server."}</p>}
         {cats.map((c) => (
           <section key={c.id} id={`cat-${c.id}`} data-cat className="scroll-mt-[118px] px-5 pt-6">
-            <h2 className="text-lg font-semibold text-heading">{c.name}</h2>
-            {c.description && <p className="mt-0.5 text-[13px] text-muted">{c.description}</p>}
-            <ul className="mt-2 divide-y divide-line">
-              {c.items.map((it) => {
-                const p = fromPrice(it);
-                const inCart = cart.lines.filter((l) => l.itemId === it.id).reduce((s, l) => s + l.quantity, 0);
-                return (
-                  <li key={it.id}>
-                    <button type="button" onClick={() => setOpen(it)} disabled={!it.isAvailable} className="flex w-full gap-4 py-4 text-left disabled:opacity-60">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2"><DietMark diet={it.diet} size={13} />{!it.isAvailable && <span className="text-[12px] font-medium text-bad">Sold out</span>}</div>
-                        <p className="mt-1 text-[15px] font-semibold text-heading">{it.name}</p>
-                        <p className="mt-0.5 text-[15px] text-heading tabular-nums">{p.from && <span className="text-[13px] text-muted">from </span>}{money(p.price, cur)}</p>
-                        {it.description && <p className="mt-1 line-clamp-2 text-[13px] text-muted">{it.description}</p>}
-                      </div>
-                      <div className="relative w-28 shrink-0">
-                        {it.imageUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={it.imageUrl} alt="" loading="lazy" className="aspect-square w-28 rounded-xl object-cover" />
-                        ) : <div className="h-14" />}
-                        {canOrder && it.isAvailable && (
-                          <span className={`absolute left-1/2 flex h-9 min-w-[84px] -translate-x-1/2 items-center justify-center rounded-lg bg-bg px-3 text-sm font-semibold shadow-card ring-1 ring-line ${it.imageUrl ? "-bottom-3" : "top-2"}`} style={{ color: accent }}>
-                            {inCart ? `${inCart} added` : "Add"}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            <SectionTitle theme={theme} name={c.name} description={c.description} />
+            <DishList theme={theme}>
+              {c.items.map((it) => (
+                <Dish key={it.id} theme={theme} item={it} currency={cur} accent={accent} canOrder={canOrder} onOpen={() => setOpen(it)}
+                  inCart={cart.lines.filter((l) => l.itemId === it.id).reduce((n, l) => n + l.quantity, 0)} />
+              ))}
+            </DishList>
           </section>
         ))}
         <footer className="px-5 pt-10 text-center text-[12px] text-faint">

@@ -4,7 +4,7 @@ import type { Category, Group } from "./menu";
 import type { RazorpayOrder } from "./razorpay";
 
 export interface GuestMenu {
-  restaurant: { name: string; slug: string; currency: string; address: string | null; phone: string | null; logoUrl: string | null; coverUrl: string | null; accent: string; welcome: string };
+  restaurant: { name: string; slug: string; currency: string; address: string | null; phone: string | null; logoUrl: string | null; coverUrl: string | null; accent: string; theme?: string; welcome: string };
   table: string | null;
   ordering: { open: boolean; reason: string; payMode: "later" | "now" | "either"; askName: boolean; askPhone: boolean; waiter: boolean; takeaway?: boolean;
     delivery: null | { fee: number; freeAbove: number | null; minOrder: number; areaNote: string; etaMinutes: number } };

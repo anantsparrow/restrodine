@@ -19,11 +19,15 @@ import (
 
 var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+// menuThemes are the guest menu looks the web app knows how to draw (apps/web/src/lib/menu-themes.ts).
+var menuThemes = map[string]bool{"classic": true, "cafe": true, "fine": true, "night": true, "street": true, "photo": true, "minimal": true, "chalk": true}
+
 type orderingSettings struct {
 	Enabled       bool    `json:"enabled"`
 	PayMode       string  `json:"payMode"`
 	Takeaway      bool    `json:"takeaway"`
 	Accent        string  `json:"accent"`
+	Theme         string  `json:"theme"`
 	Logo          *string `json:"logo"`
 	Cover         *string `json:"cover"`
 	Welcome       string  `json:"welcome"`
@@ -37,8 +41,8 @@ type orderingSettings struct {
 
 func (s *Server) loadOrdering(ctx context.Context, restaurantID string) (*orderingSettings, error) {
 	var o orderingSettings
-	err := s.DB.QueryRow(ctx, `SELECT enabled, pay_mode, takeaway, accent, logo, cover, welcome, ask_name, ask_phone, gateway, gateway_public, gateway_secret, auto_accept FROM ordering_settings WHERE restaurant_id=$1`, restaurantID).
-		Scan(&o.Enabled, &o.PayMode, &o.Takeaway, &o.Accent, &o.Logo, &o.Cover, &o.Welcome, &o.AskName, &o.AskPhone, &o.Gateway, &o.GatewayPublic, &o.sealed, &o.AutoAccept)
+	err := s.DB.QueryRow(ctx, `SELECT enabled, pay_mode, takeaway, accent, theme, logo, cover, welcome, ask_name, ask_phone, gateway, gateway_public, gateway_secret, auto_accept FROM ordering_settings WHERE restaurant_id=$1`, restaurantID).
+		Scan(&o.Enabled, &o.PayMode, &o.Takeaway, &o.Accent, &o.Theme, &o.Logo, &o.Cover, &o.Welcome, &o.AskName, &o.AskPhone, &o.Gateway, &o.GatewayPublic, &o.sealed, &o.AutoAccept)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := s.DB.Exec(ctx, `INSERT INTO ordering_settings (restaurant_id) VALUES ($1) ON CONFLICT DO NOTHING`, restaurantID); err != nil {
 			return nil, err
@@ -105,6 +109,12 @@ func (s *Server) putOrdering(w http.ResponseWriter, r *http.Request) error {
 	if !hexColor.MatchString(b.Accent) {
 		return invalid("accent", "Use a colour like #0e7470.")
 	}
+	if b.Theme == "" {
+		b.Theme = "classic"
+	}
+	if !menuThemes[b.Theme] {
+		return invalid("theme", "Choose one of the menu themes.")
+	}
 	if len(b.Welcome) > 300 {
 		return invalid("welcome", "Keep the welcome note under 300 characters.")
 	}
@@ -131,8 +141,8 @@ func (s *Server) putOrdering(w http.ResponseWriter, r *http.Request) error {
 	if b.Gateway == nil {
 		pub = nil
 	}
-	if _, err := s.DB.Exec(ctx, `UPDATE ordering_settings SET enabled=$2, pay_mode=$3, takeaway=$4, accent=$5, logo=$6, cover=$7, welcome=$8, ask_name=$9, ask_phone=$10, gateway=$11, gateway_public=$12, auto_accept=$13, updated_at=now() WHERE restaurant_id=$1`,
-		t.RestaurantID, b.Enabled, b.PayMode, b.Takeaway, strings.ToLower(b.Accent), b.Logo, b.Cover, strings.TrimSpace(b.Welcome), b.AskName, b.AskPhone, b.Gateway, pub, b.AutoAccept); err != nil {
+	if _, err := s.DB.Exec(ctx, `UPDATE ordering_settings SET enabled=$2, pay_mode=$3, takeaway=$4, accent=$5, logo=$6, cover=$7, welcome=$8, ask_name=$9, ask_phone=$10, gateway=$11, gateway_public=$12, auto_accept=$13, theme=$14, updated_at=now() WHERE restaurant_id=$1`,
+		t.RestaurantID, b.Enabled, b.PayMode, b.Takeaway, strings.ToLower(b.Accent), b.Logo, b.Cover, strings.TrimSpace(b.Welcome), b.AskName, b.AskPhone, b.Gateway, pub, b.AutoAccept, b.Theme); err != nil {
 		return err
 	}
 	switch {
@@ -275,7 +285,7 @@ func (s *Server) guestMenu(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, map[string]any{
 		"booking": booking,
 		"restaurant": map[string]any{"name": g.Name, "slug": g.Slug, "currency": g.Currency, "address": g.Address, "phone": g.Phone,
-			"logoUrl": mediaURL(g.Settings.Logo), "coverUrl": mediaURL(g.Settings.Cover), "accent": g.Settings.Accent, "welcome": g.Settings.Welcome},
+			"logoUrl": mediaURL(g.Settings.Logo), "coverUrl": mediaURL(g.Settings.Cover), "accent": g.Settings.Accent, "theme": g.Settings.Theme, "welcome": g.Settings.Welcome},
 		"table": g.TableName, "pairings": s.guestPairings(ctx, g),
 		"ordering": map[string]any{"open": open, "reason": reason, "payMode": payMode, "askName": g.Settings.AskName, "askPhone": g.Settings.AskPhone, "waiter": g.TableID != nil && g.has("waiter_requests"),
 			"takeaway": g.TableID == nil && g.Settings.Takeaway, "delivery": deliveryOut(g)},
@@ -682,7 +692,7 @@ func (s *Server) guestOrderView(w http.ResponseWriter, r *http.Request) error {
 		"delivery": map[string]any{"status": dstatus, "address": daddr, "driver": driver},
 		"currency": o.Currency, "paymentStatus": o.PaymentStatus, "createdAt": created, "canPay": canPay, "cancelReason": reason,
 		"simulator":  !s.Cfg.Production(),
-		"restaurant": map[string]any{"name": o.Name, "slug": o.Slug, "accent": o.Settings.Accent, "logoUrl": mediaURL(o.Settings.Logo)},
+		"restaurant": map[string]any{"name": o.Name, "slug": o.Slug, "accent": o.Settings.Accent, "theme": o.Settings.Theme, "logoUrl": mediaURL(o.Settings.Logo)},
 	})
 }
 

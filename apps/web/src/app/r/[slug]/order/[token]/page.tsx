@@ -1,4 +1,5 @@
 "use client";
+import { menuTheme, themeStyle } from "@/lib/menu-themes";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -12,7 +13,7 @@ interface GuestOrder {
   number: number; status: string; type: string; table: string | null; name: string | null; total: number; subtotal: number; currency: string;
   paymentStatus: string; createdAt: string; canPay: boolean; bill?: Bill; cancelReason: string | null; simulator: boolean;
   items: { name: string; variant: string | null; modifiers: { name: string }[]; quantity: number; note: string | null; lineTotal: number }[];
-  restaurant: { name: string; slug: string; accent: string; logoUrl: string | null };
+  restaurant: { name: string; slug: string; accent: string; theme?: string; logoUrl: string | null };
   delivery?: { status: string | null; address: string | null; driver: string | null };
   due: number; upi: { link: string; id: string } | null;
   feedback: { given: number | null; googleReviewUrl: string | null } | null;
@@ -102,7 +103,7 @@ function OrderStatus() {
   }
 
   return (
-    <div className="mx-auto min-h-dvh max-w-[520px] bg-bg pb-16">
+    <div className="mx-auto min-h-dvh max-w-[520px] bg-bg pb-16 text-ink" style={themeStyle(menuTheme(o.restaurant.theme), accent)}>
       <header className="flex items-center gap-3 border-b border-line px-5 py-4">
         {o.restaurant.logoUrl && (
           // eslint-disable-next-line @next/next/no-img-element

@@ -6,9 +6,10 @@ import { ImagePicker } from "@/components/menu-bits";
 import { useToast } from "@/components/toast";
 import { Banner, Button, Card, Field, Input, PageHeader, Select, Skeleton, Switch, Textarea } from "@/components/ui";
 import { api, useApi, useFormError } from "@/lib/client";
+import { ThemePicker } from "@/components/theme-picker";
 
 interface Settings {
-  enabled: boolean; payMode: "later" | "now" | "either"; takeaway: boolean; accent: string; logo: string | null; cover: string | null;
+  enabled: boolean; payMode: "later" | "now" | "either"; takeaway: boolean; accent: string; theme: string; logo: string | null; cover: string | null;
   welcome: string; askName: boolean; askPhone: boolean; autoAccept: boolean; gateway: "stripe" | "razorpay" | null; gatewayPublic: string | null;
 }
 interface OrderingData { settings: Settings; logoUrl: string | null; coverUrl: string | null; hasSecret: boolean; onlinePayments: boolean; gatewayInUse: string; slug: string; planHasOnlinePayments: boolean; planHasWaiter: boolean }
@@ -169,6 +170,11 @@ export default function OrderingPage() {
             </Field>
           </div>
         </Card>
+        <div className="xl:col-span-2">
+          <ThemePicker value={s.theme || "classic"} onChange={(v) => set("theme", v)} accent={s.accent} slug={data!.slug}
+            header={{ name: "", address: null, logoUrl: logo?.url ?? null, coverUrl: cover?.url ?? null, welcome: s.welcome }} />
+          {err.field("theme") && <p role="alert" className="mt-1.5 text-[13px] text-bad">{err.field("theme")}</p>}
+        </div>
         {err.general && <div className="xl:col-span-2"><Banner tone="bad">{err.general}</Banner></div>}
       </div>
 
