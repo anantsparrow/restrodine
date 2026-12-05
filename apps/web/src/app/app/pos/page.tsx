@@ -16,7 +16,7 @@ import { suggest } from "@/lib/suggest";
 import { type OfflineBilling, offlineBill } from "@/lib/bill-math";
 import { cachedPos, cachePos, discardOffline, newRef, nextLocalNo, type OfflineOrder, printOfflineReceipt, readOutbox, saveOffline, useOffline } from "@/lib/offline";
 import { money } from "@/lib/format";
-import { type Category, type Group, type MenuItem, fromPrice, groupRule } from "@/lib/menu";
+import { type Category, type Group, type MenuItem, fromPrice, groupRule, itemGroups } from "@/lib/menu";
 import { MoveDialog, SplitDialog } from "@/components/table-moves";
 import { type Bill, BillSummary, CompDialog, CouponDialog, CoversDialog, DiscountDialog, GstinDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
 import { DELIVERY_STATUS, KOT_STATUS, type Kot, type Order, ORDER_STATUS, minsSince, sentSound, sinceLabel, useLive, useNow } from "@/lib/orders";
@@ -294,7 +294,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
   }
   function tapItem(it: MenuItem, qty = 1) {
     if (!it.isAvailable) return;
-    const groups = it.groupIds.map((g) => data.groups.find((x) => x.id === g)).filter((g) => g && g.options.length);
+    const groups = itemGroups(it, data.groups);
     if (it.variants.length || groups.length) return setPicking(it);
     addLine({ itemId: it.id, variantId: "", options: [], quantity: qty, note: "", name: it.name, detail: "", unit: it.price });
   }

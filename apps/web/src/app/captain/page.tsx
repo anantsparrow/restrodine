@@ -1,4 +1,5 @@
 "use client";
+import { itemGroups } from "@/lib/menu";
 import { useCallback, useMemo, useState } from "react";
 import { IconArrowLeft, IconPrint, IconSearch } from "@/components/icons";
 import { Mark } from "@/components/logo";
@@ -134,7 +135,7 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
   }, []);
   function tap(i: MenuItem) {
     if (!i.isAvailable) return toast(`${i.name} is sold out`, "bad");
-    const groups = i.groupIds.some((g) => floor.groups.find((x) => x.id === g)?.options.length);
+    const groups = itemGroups(i, floor.groups).length > 0;
     if (i.variants.length > 0 || groups) return setPicking(i);
     addLine({ itemId: i.id, variantId: "", options: [], quantity: 1, note: "", name: i.name, detail: "", unit: i.price });
   }

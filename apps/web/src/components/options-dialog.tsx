@@ -2,14 +2,14 @@
 import { useState } from "react";
 import { Button, Dialog, Field, Input } from "./ui";
 import { money } from "@/lib/format";
-import { type Group, type MenuItem, groupRule } from "@/lib/menu";
+import { type Group, type MenuItem, groupRule, itemGroups } from "@/lib/menu";
 
 /** A dish as chosen at the till: size, add-ons, quantity and a kitchen note. */
 export interface PickedLine { itemId: string; variantId: string; options: string[]; quantity: number; note: string; name: string; detail: string; unit: number }
 
 /** Size, add-ons and a note for one dish. Used by the POS and the captain app. */
 export function OptionsDialog({ item, groups, currency, onClose, onAdd }: { item: MenuItem; groups: Group[]; currency: string; onClose: () => void; onAdd: (l: PickedLine) => void }) {
-  const mine = item.groupIds.map((id) => groups.find((g) => g.id === id)).filter((g): g is Group => !!g && g.options.length > 0);
+  const mine = itemGroups(item, groups);
   const [variant, setVariant] = useState(item.variants[0]?.id ?? "");
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [qty, setQty] = useState(1);

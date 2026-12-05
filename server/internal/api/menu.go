@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,10 +35,12 @@ type itemOut struct {
 	IsActive    bool         `json:"isActive"`
 	Variants    []variantOut `json:"variants"`
 	GroupIDs    []string     `json:"groupIds"`
-	TaxGroupID  *string      `json:"taxGroupId"`
-	Code        *string      `json:"code"`
-	Jain        bool         `json:"jain"`
-	Packaging   int64        `json:"packaging"`
+	// GroupOptions: for a group this dish offers only some choices of, the ones it offers.
+	GroupOptions map[string][]string `json:"groupOptions,omitempty"`
+	TaxGroupID   *string             `json:"taxGroupId"`
+	Code         *string             `json:"code"`
+	Jain         bool                `json:"jain"`
+	Packaging    int64               `json:"packaging"`
 }
 
 type categoryOut struct {
@@ -120,18 +124,28 @@ func (s *Server) loadMenu(ctx context.Context, restaurantID string, activeOnly b
 	}
 	rows.Close()
 
-	rows, err = s.DB.Query(ctx, `SELECT img.item_id, img.group_id FROM item_modifier_groups img JOIN menu_items i ON i.id=img.item_id WHERE i.restaurant_id=$1 ORDER BY img.sort`, restaurantID)
+	// Only choices that still exist count; if none of a dish's picks are left, it offers the whole group.
+	rows, err = s.DB.Query(ctx, `SELECT img.item_id, img.group_id,
+		(SELECT array_agg(o.id::text ORDER BY o.sort, o.name) FROM modifier_options o WHERE o.group_id=img.group_id AND o.id = ANY(img.option_ids))
+		FROM item_modifier_groups img JOIN menu_items i ON i.id=img.item_id WHERE i.restaurant_id=$1 ORDER BY img.sort`, restaurantID)
 	if err != nil {
 		return nil, nil, err
 	}
 	for rows.Next() {
 		var itemID, groupID string
-		if err := rows.Scan(&itemID, &groupID); err != nil {
+		var only []string
+		if err := rows.Scan(&itemID, &groupID, &only); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
 		if it := byItem[itemID]; it != nil {
 			it.GroupIDs = append(it.GroupIDs, groupID)
+			if len(only) > 0 {
+				if it.GroupOptions == nil {
+					it.GroupOptions = map[string][]string{}
+				}
+				it.GroupOptions[groupID] = only
+			}
 		}
 	}
 	rows.Close()
@@ -346,6 +360,8 @@ type itemBody struct {
 		Price int64   `json:"price"`
 	} `json:"variants"`
 	GroupIDs []string `json:"groupIds"`
+	// GroupOptions limits a group to some of its choices for this dish; a group left out offers them all.
+	GroupOptions map[string][]string `json:"groupOptions"`
 }
 
 const maxPrice = 100_000_000_00
@@ -441,6 +457,28 @@ func (s *Server) validateItem(ctx context.Context, restaurantID string, b *itemB
 			return invalid("groupIds", "One of the add-on groups no longer exists.")
 		}
 	}
+	for gid, opts := range b.GroupOptions {
+		if !slices.Contains(b.GroupIDs, gid) || len(opts) == 0 {
+			delete(b.GroupOptions, gid)
+			continue
+		}
+		var name string
+		var min, total, valid int
+		if err := s.DB.QueryRow(ctx, `SELECT g.name, g.min_select, (SELECT count(*) FROM modifier_options WHERE group_id=g.id),
+			(SELECT count(*) FROM modifier_options WHERE group_id=g.id AND id::text = ANY($3)) FROM modifier_groups g WHERE g.id::text=$1 AND g.restaurant_id=$2`,
+			gid, restaurantID, opts).Scan(&name, &min, &total, &valid); err != nil {
+			return invalid("groupIds", "One of the add-on groups no longer exists.")
+		}
+		if valid != len(opts) {
+			return invalid("groupIds", "One of the choices in "+name+" no longer exists.")
+		}
+		if valid < min {
+			return invalid("groupIds", fmt.Sprintf("%s needs at least %d choices, because guests must pick %d.", name, min, min))
+		}
+		if valid == total {
+			delete(b.GroupOptions, gid) // all of them: no limit to store
+		}
+	}
 	return nil
 }
 
@@ -528,7 +566,11 @@ func (s *Server) saveItem(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	for i, g := range b.GroupIDs {
-		if _, err := tx.Exec(ctx, `INSERT INTO item_modifier_groups (item_id, group_id, sort) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, id, g, i); err != nil {
+		var only []string
+		if opts, ok := b.GroupOptions[g]; ok {
+			only = opts
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO item_modifier_groups (item_id, group_id, sort, option_ids) VALUES ($1,$2,$3,$4::uuid[]) ON CONFLICT DO NOTHING`, id, g, i, only); err != nil {
 			return err
 		}
 	}

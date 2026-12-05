@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,7 +89,7 @@ func (s *Server) priceLines(ctx context.Context, restaurantID, branchID, tz stri
 			for _, g2 := range it.GroupIDs {
 				if gr := byGroup[g2]; gr != nil {
 					for i := range gr.Options {
-						if gr.Options[i].ID == optID {
+						if gr.Options[i].ID == optID && offers(it, g2, optID) {
 							opt, gid = &gr.Options[i], g2
 						}
 					}
@@ -106,7 +107,7 @@ func (s *Server) priceLines(ctx context.Context, restaurantID, branchID, tz stri
 			if gr == nil || len(gr.Options) == 0 {
 				continue
 			}
-			if picked[g2] < gr.Min || picked[g2] > gr.Max {
+			if picked[g2] < min(gr.Min, offered(it, gr)) || picked[g2] > gr.Max {
 				return nil, 0, Err(409, "menu_changed", "Check the choices for "+it.Name+": "+gr.Name+".")
 			}
 		}
@@ -952,4 +953,18 @@ func (s *Server) captainCreateOrder(w http.ResponseWriter, r *http.Request) erro
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	return s.posCreateOrder(w, r)
+}
+
+// offers says whether a dish offers this choice of an add-on group (all of them unless limited).
+func offers(it *itemOut, groupID, optionID string) bool {
+	only, limited := it.GroupOptions[groupID]
+	return !limited || slices.Contains(only, optionID)
+}
+
+// offered counts the choices of a group a dish offers.
+func offered(it *itemOut, g *groupOut) int {
+	if only, limited := it.GroupOptions[g.ID]; limited {
+		return len(only)
+	}
+	return len(g.Options)
 }

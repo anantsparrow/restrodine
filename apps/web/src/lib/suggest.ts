@@ -1,3 +1,4 @@
+import { itemGroups } from "@/lib/menu";
 import type { Category, Group, MenuItem } from "./menu";
 
 /**
@@ -22,4 +23,4 @@ export function suggest(pairings: Record<string, string[]> | undefined, chosen: 
 }
 
 /** Whether a dish needs choices (a size or add-ons) before it can be added. */
-export const needsChoice = (it: MenuItem, groups: Group[]) => it.variants.length > 0 || it.groupIds.some((g) => (groups.find((x) => x.id === g)?.options.length ?? 0) > 0);
+export const needsChoice = (it: MenuItem, groups: Group[]) => it.variants.length > 0 || itemGroups(it, groups).length > 0;

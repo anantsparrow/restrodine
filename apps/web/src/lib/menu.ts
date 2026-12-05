@@ -3,7 +3,10 @@ export interface Variant { id: string; name: string; price: number }
 export interface MenuItem {
   id: string; categoryId: string; name: string; description: string; price: number;
   image: string | null; imageUrl: string | null; diet: Diet | null; allergens: string[];
-  isAvailable: boolean; isActive: boolean; variants: Variant[]; groupIds: string[]; taxGroupId?: string | null; code?: string | null;
+  isAvailable: boolean; isActive: boolean; variants: Variant[]; groupIds: string[];
+  /** Groups this dish offers only some choices of: group id to the choices it offers. */
+  groupOptions?: Record<string, string[]>;
+  taxGroupId?: string | null; code?: string | null;
   jain?: boolean; packaging?: number;
 }
 export interface Category { id: string; name: string; description: string; isActive: boolean; availableFrom: string | null; availableTo: string | null; items: MenuItem[] }
@@ -47,4 +50,18 @@ export async function uploadImage(file: File): Promise<{ name: string; url: stri
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json?.error?.message ?? "The image didn't upload. Try again.");
   return json;
+}
+
+/** The add-on groups a dish offers, each with only the choices this dish offers. Empty groups are left out. */
+export function itemGroups(item: Pick<MenuItem, "groupIds" | "groupOptions">, groups: Group[]): Group[] {
+  return item.groupIds
+    .map((id) => groups.find((g) => g.id === id))
+    .filter((g): g is Group => !!g)
+    .map((g) => {
+      const only = item.groupOptions?.[g.id];
+      if (!only) return g;
+      const options = g.options.filter((o) => only.includes(o.id));
+      return { ...g, options, min: Math.min(g.min, options.length) };
+    })
+    .filter((g) => g.options.length > 0);
 }

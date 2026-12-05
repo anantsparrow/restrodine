@@ -201,7 +201,7 @@ export default function MenuPage() {
       )}
 
       {editingCat && <CategoryDialog cat={editingCat} onClose={() => setEditingCat(null)} onSaved={(id) => { setEditingCat(null); if (id) setCatId(id); void reload(); }} />}
-      {editingItem && data && <ItemDrawer item={editingItem} data={data} onClose={() => setEditingItem(null)} onSaved={() => { setEditingItem(null); void reload(); }} onNewGroup={() => { setTab("addons"); setEditingItem(null); setEditingGroup({ name: "", min: 0, max: 1, options: [] }); }} />}
+      {editingItem && data && <ItemDrawer item={editingItem} data={data} onClose={() => setEditingItem(null)} onSaved={() => { setEditingItem(null); void reload(); }} onGroupsChanged={() => reload()} />}
       {editingGroup && <GroupDialog group={editingGroup} currency={cur} onClose={() => setEditingGroup(null)} onSaved={() => { setEditingGroup(null); void reload(); }} />}
     </div>
   );
@@ -276,7 +276,7 @@ interface VariantRow { id?: string; name: string; price: string }
 
 interface BranchRow { branchId: string; name: string; hidden: boolean; soldOut: boolean; price: number | null; variantPrices: Record<string, number> }
 
-function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partial<MenuItem>; data: MenuData; onClose: () => void; onSaved: () => void; onNewGroup: () => void }) {
+function ItemDrawer({ item, data, onClose, onSaved, onGroupsChanged }: { item: Partial<MenuItem>; data: MenuData; onClose: () => void; onSaved: () => void; onGroupsChanged: () => unknown }) {
   const cur = data.currency;
   const [categoryId, setCategoryId] = useState(item.categoryId ?? data.categories[0]?.id ?? "");
   const [name, setName] = useState(item.name ?? "");
@@ -287,6 +287,18 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
   const [allergens, setAllergens] = useState<string[]>(item.allergens ?? []);
   const [variants, setVariants] = useState<VariantRow[]>((item.variants ?? []).map((v) => ({ id: v.id, name: v.name, price: fromMinor(v.price, cur) })));
   const [groupIds, setGroupIds] = useState<string[]>(item.groupIds ?? []);
+  // Per group: the choices this dish offers. No entry: all of them.
+  const [groupOptions, setGroupOptions] = useState<Record<string, string[]>>(item.groupOptions ?? {});
+  const [groupEdit, setGroupEdit] = useState<Partial<Group> | null>(null);
+  function toggleChoice(g: Group, optionId: string) {
+    const now = groupOptions[g.id] ?? g.options.map((o) => o.id);
+    const next = now.includes(optionId) ? now.filter((x) => x !== optionId) : [...now, optionId];
+    if (next.length === 0) return; // at least one choice; untick the group to drop it
+    const rest = { ...groupOptions };
+    if (next.length === g.options.length) delete rest[g.id];
+    else rest[g.id] = g.options.map((o) => o.id).filter((id) => next.includes(id));
+    setGroupOptions(rest);
+  }
   const [taxGroupId, setTaxGroupId] = useState(item.taxGroupId ?? "");
   const [code, setCode] = useState(item.code ?? "");
   const [active, setActive] = useState(item.isActive ?? true);
@@ -332,7 +344,7 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
     const body = {
       jain, packaging: pack,
       categoryId, name, description, price: hasVariants ? Math.min(...vs.map((v) => v.price)) : p, image: image?.name ?? null, diet: diet || null, allergens,
-      variants: vs, groupIds, taxGroupId: taxGroupId || null, code: code.trim() || null, isActive: active, isAvailable: item.isAvailable ?? true,
+      variants: vs, groupIds, groupOptions: Object.fromEntries(Object.entries(groupOptions).filter(([g]) => groupIds.includes(g))), taxGroupId: taxGroupId || null, code: code.trim() || null, isActive: active, isAvailable: item.isAvailable ?? true,
     };
     setBusy(true);
     try {
@@ -358,6 +370,7 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
   }
 
   return (
+    <>
     <Drawer open onClose={onClose} title={item.id ? `Edit ${item.name}` : "New item"} width={560}>
       <form className="space-y-5 pb-20" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <ImagePicker url={image?.url ?? null} onChange={setImage} aspect="aspect-[16/9]" hint="A real photo of the dish sells it. JPG, PNG or WebP, up to 5 MB." />
@@ -392,25 +405,51 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
         </fieldset>
 
         <fieldset>
-          <legend className="mb-1.5 text-sm font-medium text-heading">Add-ons</legend>
+          <div className="mb-1.5 flex items-center justify-between gap-3">
+            <legend className="text-sm font-medium text-heading">Add-ons</legend>
+            <Button type="button" size="sm" onClick={() => setGroupEdit({ name: "", min: 0, max: 1, options: [] })}><IconPlus />New add-on group</Button>
+          </div>
           {data.groups.length === 0 ? (
-            <p className="text-[13px] text-muted">No add-on groups yet. <button type="button" className="font-medium text-brand underline-offset-2 hover:underline" onClick={onNewGroup}>Make one</button> for extras like cheese or a choice of bread.</p>
+            <p className="text-[13px] text-muted">No add-on groups yet. Make one for extras like cheese or a choice of bread.</p>
           ) : (
             <div className="space-y-1.5">
-              {data.groups.map((g) => (
-                <label key={g.id} className="flex cursor-pointer items-start gap-3 rounded-md px-2 py-2 hover:bg-subtle">
-                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand)]" checked={groupIds.includes(g.id)} onChange={(e) => setGroupIds(e.target.checked ? [...groupIds, g.id] : groupIds.filter((x) => x !== g.id))} />
-                  <span className="min-w-0">
-                    <span className="text-sm text-heading">{g.name}</span>
-                    <span className="ml-2 text-[13px] text-muted">{groupRule(g)}</span>
-                    <span className="block text-[13px] text-muted">{g.options.length ? g.options.map((o) => (o.price ? `${o.name} +${money(o.price, cur)}` : o.name)).join(" · ") : "No choices yet"}</span>
-                  </span>
-                </label>
-              ))}
+              {data.groups.map((g) => {
+                const on = groupIds.includes(g.id);
+                const offered = groupOptions[g.id] ?? g.options.map((o) => o.id);
+                return (
+                  <div key={g.id} className={`rounded-md px-2 py-2 ${on ? "bg-subtle" : "hover:bg-subtle"}`}>
+                    <div className="flex items-start gap-3">
+                      <input id={`grp-${g.id}`} type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand)]" checked={on} onChange={(e) => setGroupIds(e.target.checked ? [...groupIds, g.id] : groupIds.filter((x) => x !== g.id))} />
+                      <label htmlFor={`grp-${g.id}`} className="min-w-0 flex-1 cursor-pointer">
+                        <span className="text-sm text-heading">{g.name}</span>
+                        <span className="ml-2 text-[13px] text-muted">{groupRule(g)}</span>
+                        {!on && <span className="block text-[13px] text-muted">{g.options.length ? g.options.map((o) => (o.price ? `${o.name} +${money(o.price, cur)}` : o.name)).join(" · ") : "No choices yet"}</span>}
+                      </label>
+                      <button type="button" className="shrink-0 text-[13px] font-medium text-muted hover:text-heading" onClick={() => setGroupEdit(g)}>Edit</button>
+                    </div>
+                    {on && g.options.length > 0 && (
+                      <div className="mt-2 pl-7">
+                        <p className="mb-1.5 text-[12px] text-muted">{offered.length === g.options.length ? "This dish offers every choice. Untick any it doesn't." : `This dish offers ${offered.length} of ${g.options.length} choices.`}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {g.options.map((o) => {
+                            const has = offered.includes(o.id);
+                            return (
+                              <button key={o.id} type="button" aria-pressed={has} onClick={() => toggleChoice(g, o.id)}
+                                className={`inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] ring-1 ring-inset transition-colors ${has ? "bg-brand-soft text-heading ring-brand/50" : "bg-bg text-faint line-through ring-line hover:text-muted"}`}>
+                                {o.name}{o.price ? <span className="tabular-nums text-muted">+{money(o.price, cur)}</span> : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
+          {err.field("groupIds") && <p role="alert" className="mt-1.5 text-[13px] text-bad">{err.field("groupIds")}</p>}
         </fieldset>
-
         {canPair && (
           <fieldset>
             <legend className="mb-1.5 text-sm font-medium text-heading">Goes well with</legend>
@@ -520,6 +559,13 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
         </div>
       </form>
     </Drawer>
+    {groupEdit && <GroupDialog group={groupEdit} currency={cur} onClose={() => setGroupEdit(null)} onSaved={async (id) => {
+          const isNew = !groupEdit.id;
+          setGroupEdit(null);
+          await onGroupsChanged();
+          if (isNew && id) setGroupIds((g) => (g.includes(id) ? g : [...g, id]));
+        }} />}
+    </>
   );
 }
 
@@ -552,7 +598,7 @@ function Groups({ groups, cats, currency, manage, onEdit, onDelete }: { groups: 
 
 interface OptionRow { id?: string; name: string; price: string; isAvailable: boolean }
 
-function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Group>; currency: string; onClose: () => void; onSaved: () => void }) {
+function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Group>; currency: string; onClose: () => void; onSaved: (id?: string) => void }) {
   const [name, setName] = useState(group.name ?? "");
   const [min, setMin] = useState(String(group.min ?? 0));
   const [max, setMax] = useState(String(group.max ?? 1));
@@ -572,9 +618,9 @@ function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Gro
     const mx = Math.max(1, Math.min(Number(max) || 1, opts.length || 1));
     setBusy(true);
     try {
-      await api(group.id ? `/menu/groups/${group.id}` : "/menu/groups", { method: group.id ? "PUT" : "POST", body: { name, min: Math.min(mx, Math.max(0, Number(min) || 0)), max: mx, options: opts } });
+      const r = await api<{ id?: string }>(group.id ? `/menu/groups/${group.id}` : "/menu/groups", { method: group.id ? "PUT" : "POST", body: { name, min: Math.min(mx, Math.max(0, Number(min) || 0)), max: mx, options: opts } });
       toast(group.id ? "Add-on group saved" : `${name.trim()} added`);
-      onSaved();
+      onSaved(r?.id ?? group.id);
     } catch (e) {
       err.set(e);
     } finally {

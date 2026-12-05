@@ -4,11 +4,11 @@ import { AccentButton, Sheet, Stepper } from "./guest";
 import { DietMark } from "./menu-bits";
 import { money } from "@/lib/format";
 import type { CartLine } from "@/lib/guest";
-import { ALLERGEN_LABEL, type Group, type MenuItem, groupRule } from "@/lib/menu";
+import { ALLERGEN_LABEL, type Group, type MenuItem, groupRule, itemGroups } from "@/lib/menu";
 
 /** One dish: size, add-ons and a note for the kitchen. Used by the QR menu and the kiosk. */
 export function ItemSheet({ item, groups, currency, accent, ink, canOrder, onClose, onAdd }: { item: MenuItem; groups: Group[]; currency: string; accent: string; ink: string; canOrder: boolean; onClose: () => void; onAdd: (l: Omit<CartLine, "key">) => void }) {
-  const myGroups = item.groupIds.map((id) => groups.find((g) => g.id === id)).filter((g): g is Group => !!g && g.options.length > 0);
+  const myGroups = itemGroups(item, groups);
   const [variant, setVariant] = useState(item.variants[0]?.id ?? "");
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [qty, setQty] = useState(1);
