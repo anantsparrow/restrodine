@@ -284,6 +284,7 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
   const [variants, setVariants] = useState<VariantRow[]>((item.variants ?? []).map((v) => ({ id: v.id, name: v.name, price: fromMinor(v.price, cur) })));
   const [groupIds, setGroupIds] = useState<string[]>(item.groupIds ?? []);
   const [taxGroupId, setTaxGroupId] = useState(item.taxGroupId ?? "");
+  const [code, setCode] = useState(item.code ?? "");
   const [active, setActive] = useState(item.isActive ?? true);
   const [busy, setBusy] = useState(false);
   const err = useFormError();
@@ -302,7 +303,7 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
     }
     const body = {
       categoryId, name, description, price: hasVariants ? Math.min(...vs.map((v) => v.price)) : p, image: image?.name ?? null, diet: diet || null, allergens,
-      variants: vs, groupIds, taxGroupId: taxGroupId || null, isActive: active, isAvailable: item.isAvailable ?? true,
+      variants: vs, groupIds, taxGroupId: taxGroupId || null, code: code.trim() || null, isActive: active, isAvailable: item.isAvailable ?? true,
     };
     setBusy(true);
     try {
@@ -359,6 +360,10 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
             </div>
           )}
         </fieldset>
+
+        <Field id="item-code" label="Short code (optional)" error={err.field("code")} hint="Type it on the POS and press Enter to add this item. Letters and numbers, like PT or 101.">
+          <Input id="item-code" value={code} maxLength={12} className="max-w-[160px] uppercase" onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} />
+        </Field>
 
         {data.taxGroups?.length > 0 && (
           <Field id="item-tax" label="Tax" error={err.field("taxGroupId")} hint="Change rates under Taxes and bills.">

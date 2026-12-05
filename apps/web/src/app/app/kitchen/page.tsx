@@ -29,6 +29,13 @@ export default function KitchenPage() {
   const live = useLive(() => void reload());
   const [filter, setFilter] = useState<"all" | "new" | "preparing">("all");
   const [sound, setSound] = useState(true);
+  const [dark, setDark] = useState(false);
+  useEffect(() => setDark(localStorage.getItem("rd_kitchen_dark") === "on"), []);
+  // Dark applies to the whole page while the kitchen screen is open, and goes away when you leave it.
+  useEffect(() => {
+    document.documentElement.classList.toggle("theme-dark", dark);
+    return () => document.documentElement.classList.remove("theme-dark");
+  }, [dark]);
   const [done, setDone] = useState<Record<string, boolean>>({});
   const seen = useRef<Set<string> | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -102,6 +109,7 @@ export default function KitchenPage() {
           )}
           {data.branches.length > 1 && <Select aria-label="Branch" value={data.branchId} onChange={(e) => setBranchId(e.target.value)} className="w-auto">{data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>}
           <Segmented label="Show" value={filter} onChange={setFilter} options={[{ value: "all", label: `All ${active.length}` }, { value: "new", label: `Waiting ${count("new")}` }, { value: "preparing", label: `Cooking ${count("preparing")}` }]} />
+          <label className="flex items-center gap-2 text-[13px] text-muted"><Switch checked={dark} onChange={(v) => { setDark(v); localStorage.setItem("rd_kitchen_dark", v ? "on" : "off"); }} label="Dark screen" />Dark</label>
           <label className="flex items-center gap-2 text-[13px] text-muted"><Switch checked={sound} onChange={(v) => { setSound(v); localStorage.setItem("rd_kitchen_sound", v ? "on" : "off"); if (v) chime(); }} label="Sound for new tickets" />Sound</label>
           {canSetup && <Button onClick={() => setSetup(true)}>Stations</Button>}
           <Button onClick={() => (document.fullscreenElement ? document.exitFullscreen() : root.current?.requestFullscreen())}><IconExpand />Full screen</Button>

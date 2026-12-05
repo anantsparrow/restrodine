@@ -13,7 +13,7 @@ import { type Terminal, savedTill, saveTill } from "@/lib/till";
 import { money } from "@/lib/format";
 import { type Category, type Group, type MenuItem, fromPrice, groupRule } from "@/lib/menu";
 import { type Bill, BillSummary, DiscountDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
-import { DELIVERY_STATUS, KOT_STATUS, type Kot, type Order, ORDER_STATUS, minsSince, sinceLabel, useLive, useNow } from "@/lib/orders";
+import { DELIVERY_STATUS, KOT_STATUS, type Kot, type Order, ORDER_STATUS, minsSince, sentSound, sinceLabel, useLive, useNow } from "@/lib/orders";
 
 interface OpenOrder { id: string; tableId: string | null; number: number; type: string; status: string; customerName: string | null; total: number; paymentStatus: string; source: string; createdAt: string }
 interface PosData {
@@ -189,6 +189,25 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
   const [busy, setBusy] = useState(false);
   const [voiding, setVoiding] = useState<Order["items"][number] | null>(null);
   const search = useRef<HTMLInputElement>(null);
+  const [hl, setHl] = useState(0);
+  const [keysHelp, setKeysHelp] = useState(false);
+  // Undo: every change to the unsent lines keeps the version before it.
+  const history = useRef<NewLine[][]>([]);
+  const [canUndo, setCanUndo] = useState(false);
+  const linesRef = useRef<NewLine[]>([]);
+  linesRef.current = lines;
+  const changeLines = useCallback((fn: (ls: NewLine[]) => NewLine[]) => {
+    history.current = [...history.current.slice(-49), linesRef.current];
+    setCanUndo(true);
+    setLines(fn(linesRef.current));
+  }, []);
+  const undo = useCallback(() => {
+    const prev = history.current.pop();
+    if (prev === undefined) return;
+    setLines(prev);
+    setCanUndo(history.current.length > 0);
+  }, []);
+  const resetLines = useCallback(() => { history.current = []; setCanUndo(false); setLines([]); }, []);
   const orderId = target.kind === "order" ? target.id : null;
 
   const load = useCallback(async () => {
@@ -209,34 +228,71 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
     void api("/display", { method: "POST", body: { branchId: data.branchId, orderId: orderId ?? "" } }).catch(() => {});
   }, [display, orderId, data.branchId]);
 
-  // "/" jumps to search; Escape goes back to the floor when nothing else is open.
+  // Keyboard billing. Latest actions live in a ref so the listener is added once.
+  const keys = useRef({ send: () => {}, pay: () => {}, blocked: false, close: onClose });
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest("input,textarea,select");
-      if (e.key === "/" && !typing) { e.preventDefault(); search.current?.focus(); }
-      if (e.key === "Escape" && !typing && !picking && !voiding && !dialog && !voidPay) onClose();
+      const el = e.target as HTMLElement;
+      const typing = el?.closest("input,textarea,select");
+      const inSearch = el === search.current;
+      const k = keys.current;
+      if (k.blocked) return;
+      if ((e.key === "/" && !typing) || e.key === "F2") { e.preventDefault(); search.current?.focus(); search.current?.select(); return; }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && (!typing || inSearch)) { e.preventDefault(); k.send(); return; }
+      if (e.key === "F8") { e.preventDefault(); k.pay(); return; }
+      if (e.key.toLowerCase() === "z" && (e.ctrlKey || e.metaKey) && !e.shiftKey && (!typing || (inSearch && !search.current?.value))) { e.preventDefault(); undo(); return; }
+      if (e.key === "?" && !typing) { e.preventDefault(); setKeysHelp(true); return; }
+      if (e.key === "Escape" && !typing) k.close();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [onClose, picking, voiding, dialog, voidPay]);
+  }, [undo]);
 
+  // "3*paneer" or "3 x pt" sets the quantity for the next item added from the search.
+  const parsed = useMemo(() => {
+    const m = q.match(/^\s*(\d{1,2})\s*[*x×]\s*(.*)$/i);
+    return m ? { qty: Math.max(1, Math.min(99, Number(m[1]))), term: m[2].trim().toLowerCase() } : { qty: 1, term: q.trim().toLowerCase() };
+  }, [q]);
   const items = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    return data.categories
-      .filter((c) => s || cat === "all" || c.id === cat)
-      .flatMap((c) => c.items)
-      .filter((i) => !s || i.name.toLowerCase().includes(s));
-  }, [data.categories, cat, q]);
+    const s = parsed.term;
+    const all = data.categories.filter((c) => s || cat === "all" || c.id === cat).flatMap((c) => c.items);
+    if (!s) return all;
+    // Exact short code first, then names that start with the text, then the rest that contain it.
+    const rank = (i: MenuItem) => (i.code?.toLowerCase() === s ? 0 : i.name.toLowerCase().startsWith(s) ? 1 : i.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(s)) ? 2 : 3);
+    return all
+      .filter((i) => i.code?.toLowerCase() === s || i.name.toLowerCase().includes(s))
+      .map((i) => ({ i, r: rank(i) }))
+      .sort((a, b) => a.r - b.r)
+      .map((x) => x.i);
+  }, [data.categories, cat, parsed.term]);
+  useEffect(() => setHl(0), [q, cat]);
 
   function addLine(l: Omit<NewLine, "key">) {
     const key = `${l.itemId}|${l.variantId}|${[...l.options].sort().join(",")}|${l.note.trim()}`;
-    setLines((ls) => (ls.some((x) => x.key === key) ? ls.map((x) => (x.key === key ? { ...x, quantity: Math.min(99, x.quantity + l.quantity) } : x)) : [...ls, { ...l, key }]));
+    changeLines((ls) => (ls.some((x) => x.key === key) ? ls.map((x) => (x.key === key ? { ...x, quantity: Math.min(99, x.quantity + l.quantity) } : x)) : [...ls, { ...l, key }]));
   }
-  function tapItem(it: MenuItem) {
+  function tapItem(it: MenuItem, qty = 1) {
     if (!it.isAvailable) return;
     const groups = it.groupIds.map((g) => data.groups.find((x) => x.id === g)).filter((g) => g && g.options.length);
     if (it.variants.length || groups.length) return setPicking(it);
-    addLine({ itemId: it.id, variantId: "", options: [], quantity: 1, note: "", name: it.name, detail: "", unit: it.price });
+    addLine({ itemId: it.id, variantId: "", options: [], quantity: qty, note: "", name: it.name, detail: "", unit: it.price });
+  }
+  function searchKey(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      setHl((h) => Math.max(0, Math.min(items.length - 1, h + (e.key === "ArrowDown" ? 1 : -1))));
+    } else if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      const it = items[hl];
+      if (!q.trim() || !it || closed) return;
+      if (!it.isAvailable) return toast(`${it.name} is sold out`, "bad");
+      tapItem(it, parsed.qty);
+      setQ("");
+    } else if (e.key === "Escape" && q) {
+      e.preventDefault();
+      e.stopPropagation();
+      setQ("");
+    }
   }
 
   const o = order?.order;
@@ -244,6 +300,13 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
   const newTotal = lines.reduce((s, l) => s + l.unit * l.quantity, 0);
   const title = target.kind === "new" ? (target.type === "takeaway" ? "New takeaway" : target.type === "delivery" ? "New delivery" : `Table ${target.tableName}`) : o ? (o.table ? `Table ${o.table}` : o.type === "delivery" ? "Delivery" : "Takeaway") : "…";
   const tableOrders = o?.tableId ? data.open.filter((x) => x.tableId === o.tableId) : [];
+
+  keys.current = {
+    send: () => { if (lines.length && !busy && !(delivery && (!customer.phone.trim() || !customer.name.trim() || customer.address.trim().length < 5))) void send(); },
+    pay: () => { if (canPay && order?.bill && order.bill.balance > 0 && !lines.length && !closed) { setChange(0); setDialog("pay"); } },
+    blocked: !!(picking || voiding || dialog || voidPay || guestDialog || keysHelp),
+    close: onClose,
+  };
 
   async function send() {
     if (!lines.length) return;
@@ -256,12 +319,14 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
           body: { branchId: data.branchId, type: target.type, tableId: target.tableId, customerName: customer.name, customerPhone: customer.phone, note: customer.note, address: customer.address, landmark: customer.landmark, items: body },
         });
         toast(data.kitchen ? `Order #${r.number} sent to the kitchen` : `Order #${r.number} saved`);
-        setLines([]);
+        sentSound();
+        resetLines();
         setTarget({ kind: "order", id: r.id });
       } else {
         await api(`/orders/${target.id}/items`, { method: "POST", body: { items: body } });
         toast(o?.status === "placed" ? "Added. Accept the order to send it to the kitchen." : "Added and sent to the kitchen");
-        setLines([]);
+        sentSound();
+        resetLines();
         await load();
       }
       void reloadFloor();
@@ -309,9 +374,11 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
           <Button variant="ghost" onClick={onClose} aria-label="Back to tables"><IconArrowLeft />Tables</Button>
           <label className="flex h-9 max-w-[360px] flex-1 items-center gap-2 rounded-md bg-subtle px-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-brand">
             <IconSearch className="text-muted" />
-            <input ref={search} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search items" className="h-full w-full bg-transparent text-sm outline-none placeholder:text-faint" aria-label="Search items" />
+            <input ref={search} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={searchKey} placeholder="Search name or code · 2*code for two" className="h-full w-full bg-transparent text-sm outline-none placeholder:text-faint" aria-label="Search items" />
             <kbd className="rounded border border-line-strong px-1 text-[11px] text-muted">/</kbd>
           </label>
+          {parsed.qty > 1 && <span className="rounded-md bg-brand-soft px-2 py-1 text-[13px] font-medium text-heading">{parsed.qty} ×</span>}
+          <Button variant="ghost" className="ml-auto" onClick={() => setKeysHelp(true)} title="Keyboard shortcuts (?)">Shortcuts</Button>
         </div>
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Categories" className="w-44 shrink-0 overflow-y-auto border-r border-line bg-bg p-2">
@@ -325,14 +392,15 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
           <div className="min-w-0 flex-1 overflow-y-auto bg-app p-4">
             {items.length === 0 ? <p className="py-16 text-center text-sm text-muted">No items match.</p> : (
               <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5">
-                {items.map((it) => {
+                {items.map((it, idx) => {
                   const p = fromPrice(it);
+                  const active = !!q.trim() && idx === hl;
                   const inTicket = lines.filter((l) => l.itemId === it.id).reduce((s, l) => s + l.quantity, 0);
                   return (
                     <li key={it.id}>
                       <button type="button" disabled={!it.isAvailable || !!closed} onClick={() => tapItem(it)}
-                        className={`relative flex h-[92px] w-full flex-col rounded-lg bg-bg p-3 text-left shadow-card ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${inTicket ? "ring-brand" : "ring-line hover:ring-line-strong"}`}>
-                        <span className="flex items-start gap-1.5"><DietMark diet={it.diet} size={11} /><span className="line-clamp-2 text-[13px] leading-snug font-medium text-heading">{it.name}</span></span>
+                        className={`relative flex h-[92px] w-full flex-col rounded-lg bg-bg p-3 text-left shadow-card ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${active ? "ring-2 ring-brand" : inTicket ? "ring-brand" : "ring-line hover:ring-line-strong"}`}>
+                        <span className="flex items-start gap-1.5"><DietMark diet={it.diet} size={11} /><span className="line-clamp-2 flex-1 text-[13px] leading-snug font-medium text-heading">{it.name}</span>{it.code && <span className="shrink-0 rounded bg-subtle px-1 font-mono text-[10px] text-muted">{it.code}</span>}</span>
                         <span className="mt-auto flex items-center justify-between text-[13px]">
                           <span className="text-ink tabular-nums">{p.from && <span className="text-muted">from </span>}{money(p.price, cur)}</span>
                           {!it.isAvailable ? <span className="text-[12px] text-bad">Sold out</span> : (it.variants.length > 0 || it.groupIds.length > 0) && <span className="text-[11px] text-faint">Options</span>}
@@ -373,7 +441,7 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
           {tableOrders.length > 1 && (
             <div className="mt-2 flex flex-wrap gap-1">
               {tableOrders.map((x) => (
-                <button key={x.id} type="button" onClick={() => { setLines([]); setTarget({ kind: "order", id: x.id }); }} className={`rounded px-2 py-0.5 text-[12px] ring-1 ${x.id === o?.id ? "bg-brand-soft font-medium ring-brand" : "ring-line hover:bg-subtle"}`}>#{x.number}</button>
+                <button key={x.id} type="button" onClick={() => { resetLines(); setTarget({ kind: "order", id: x.id }); }} className={`rounded px-2 py-0.5 text-[12px] ring-1 ${x.id === o?.id ? "bg-brand-soft font-medium ring-brand" : "ring-line hover:bg-subtle"}`}>#{x.number}</button>
               ))}
             </div>
           )}
@@ -425,11 +493,11 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
               <p className="mb-1.5 text-[12px] font-medium text-brand">{o ? "Adding" : "New order"}</p>
               <ul className="space-y-2">
                 {lines.map((l) => (
-                  <li key={l.key} className="flex items-start gap-2 text-sm">
+                  <li key={l.key} className="flex items-center gap-2 text-sm">
                     <div className="flex shrink-0 items-center rounded-md ring-1 ring-line">
-                      <button type="button" className="px-1.5 py-0.5 text-muted hover:text-heading" aria-label="One less" onClick={() => setLines(lines.flatMap((x) => (x.key === l.key ? (x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []) : [x])))}>−</button>
-                      <span className="w-5 text-center font-semibold tabular-nums">{l.quantity}</span>
-                      <button type="button" className="px-1.5 py-0.5 text-muted hover:text-heading" aria-label="One more" onClick={() => setLines(lines.map((x) => (x.key === l.key ? { ...x, quantity: Math.min(99, x.quantity + 1) } : x)))}>+</button>
+                      <button type="button" className="flex size-8 items-center justify-center text-base text-muted hover:bg-subtle hover:text-heading" aria-label="One less" onClick={() => changeLines((ls) => ls.flatMap((x) => (x.key === l.key ? (x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []) : [x])))}>−</button>
+                      <span className="w-6 text-center font-semibold tabular-nums">{l.quantity}</span>
+                      <button type="button" className="flex size-8 items-center justify-center text-base text-muted hover:bg-subtle hover:text-heading" aria-label="One more" onClick={() => changeLines((ls) => ls.map((x) => (x.key === l.key ? { ...x, quantity: Math.min(99, x.quantity + 1) } : x)))}>+</button>
                     </div>
                     <span className="min-w-0 flex-1">
                       <span className="text-heading">{l.name}</span>
@@ -482,7 +550,8 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
           )}
           {lines.length > 0 || !o ? (
             <div className="flex gap-2">
-              {lines.length > 0 && <Button onClick={() => setLines([])}>Clear</Button>}
+              {canUndo && <Button onClick={undo} title="Undo (Ctrl+Z)">Undo</Button>}
+              {lines.length > 0 && <Button onClick={() => changeLines(() => [])}>Clear</Button>}
               <Button variant="primary" size="lg" className="flex-1" busy={busy} disabled={!lines.length || (delivery && (!customer.phone.trim() || !customer.name.trim() || customer.address.trim().length < 5))}
                 title={delivery && lines.length ? "Add the customer's name, phone and address" : undefined} onClick={() => void send()}>
                 {data.kitchen && o?.status !== "placed" ? `Send to kitchen · ${money(newTotal, cur)}` : `Save · ${money(newTotal, cur)}`}
@@ -526,6 +595,23 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
       {dialog === "discount" && o && bill && <DiscountDialog orderId={o.id} bill={bill} currency={cur} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Discount updated"); }} />}
       {dialog === "refund" && o && bill && <RefundDialog orderId={o.id} bill={bill} currency={cur} terminalId={till} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Refund recorded"); }} />}
       {voidPay && <VoidPaymentDialog payment={voidPay} currency={cur} onClose={() => setVoidPay(null)} onDone={(b) => { setVoidPay(null); billChanged(b); toast("Payment voided"); }} />}
+      <Dialog open={keysHelp} onClose={() => setKeysHelp(false)} title="Keyboard shortcuts" width={440} footer={<Button variant="primary" onClick={() => setKeysHelp(false)}>Got it</Button>}>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2.5 text-sm">
+          {([
+            ["/ or F2", "Search items by name or short code"],
+            ["↑ ↓", "Move through the results"],
+            ["Enter", "Add the highlighted item"],
+            ["3*pt", "Add three of the item with code PT"],
+            ["Ctrl + Enter", data.kitchen ? "Send to the kitchen" : "Save the order"],
+            ["F8", "Take payment"],
+            ["Ctrl + Z", "Undo the last change to the ticket"],
+            ["Esc", "Clear the search, then back to tables"],
+          ] as const).map(([k, v]) => (
+            <div key={k} className="contents"><dt><kbd className="whitespace-nowrap rounded border border-line-strong bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-heading">{k}</kbd></dt><dd className="text-body">{v}</dd></div>
+          ))}
+        </dl>
+        <p className="mt-4 text-[13px] text-muted">Give items short codes in Menu to bill without touching the screen.</p>
+      </Dialog>
       {guestDialog && o && <GuestDialog order={o} onClose={() => setGuestDialog(false)} onDone={() => { setGuestDialog(false); toast("Guest saved"); void load(); }} />}
       {voiding && <VoidDialog item={voiding} onClose={() => setVoiding(null)} onDone={() => { setVoiding(null); void load(); void reloadFloor(); }} />}
     </div>

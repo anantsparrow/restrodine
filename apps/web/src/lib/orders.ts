@@ -53,6 +53,26 @@ export function chime() {
   }
 }
 
+/** One soft click when a ticket goes to the kitchen, so the cashier hears it went without looking. */
+export function sentSound() {
+  try {
+    const ctx = new AudioContext();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(660, ctx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(990, ctx.currentTime + 0.08);
+    o.connect(g).connect(ctx.destination);
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.16);
+    o.start();
+    o.stop(ctx.currentTime + 0.2);
+    setTimeout(() => void ctx.close(), 500);
+  } catch {
+    /* sound is a nicety */
+  }
+}
+
 /** Reloads when the server says something changed (orders, tickets, waiter calls); polls while the stream is down. */
 export function useLive(onChange: () => void) {
   const [live, setLive] = useState<"connecting" | "live" | "offline">("connecting");

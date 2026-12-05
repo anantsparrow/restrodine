@@ -28,15 +28,40 @@ func (s *Server) getRestaurant(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, map[string]any{"restaurant": out, "checklist": s.checklist(r.Context(), t, phone, address)})
 }
 
-// checklist is the setup list on the home page. Later phases add their own steps (menu, tables, ...).
+// checklist is the first-week list on the home page: each step is done when the data says so, never by ticking.
 func (s *Server) checklist(ctx context.Context, t *Tenant, phone, address *string) []map[string]any {
-	var staff, invites int
-	_ = s.DB.QueryRow(ctx, `SELECT (SELECT count(*) FROM memberships WHERE restaurant_id=$1), (SELECT count(*) FROM invites WHERE restaurant_id=$1)`, t.RestaurantID).Scan(&staff, &invites)
-	return []map[string]any{
-		{"key": "profile", "label": "Add your address and phone", "done": phone != nil && address != nil, "href": "/app/settings"},
-		{"key": "staff", "label": "Invite your team", "done": staff > 1 || invites > 0, "href": "/app/staff"},
-		{"key": "plan", "label": "Choose a plan", "done": t.Status == "active", "href": "/app/billing"},
+	var staff, invites, items, tables, orders int
+	var taxes bool
+	_ = s.DB.QueryRow(ctx, `SELECT
+		(SELECT count(*) FROM memberships WHERE restaurant_id=$1),
+		(SELECT count(*) FROM invites WHERE restaurant_id=$1),
+		(SELECT count(*) FROM menu_items WHERE restaurant_id=$1),
+		(SELECT count(*) FROM tables WHERE restaurant_id=$1),
+		(SELECT count(*) FROM orders WHERE restaurant_id=$1 AND status <> 'cancelled'),
+		EXISTS (SELECT 1 FROM restaurants re JOIN billing_settings b ON b.restaurant_id=re.id
+		        WHERE re.id=$1 AND (re.tax_id IS NOT NULL OR b.updated_at > re.created_at + interval '1 minute'))`,
+		t.RestaurantID).Scan(&staff, &invites, &items, &tables, &orders, &taxes)
+	step := func(key, label, hint, href string, done bool) map[string]any {
+		return map[string]any{"key": key, "label": label, "hint": hint, "href": href, "done": done}
 	}
+	list := []map[string]any{
+		step("profile", "Add your address and phone", "They print on every bill.", "/app/settings", phone != nil && address != nil),
+	}
+	if t.Has("menu") {
+		list = append(list, step("menu", "Add your menu", "At least a few dishes with prices. Give best sellers a short code for fast billing.", "/app/menu", items >= 3))
+	}
+	list = append(list, step("taxes", "Check taxes and bill details", "Your GSTIN or VAT number, tax rates, bill footer.", "/app/taxes", taxes))
+	if t.HasAny("tables|qr_ordering") {
+		list = append(list, step("tables", "Add tables and print QR codes", "Guests scan to see the menu and order.", "/app/tables", tables > 0))
+	}
+	if t.Has("pos") {
+		list = append(list, step("order", "Ring up a test order", "Try the POS: add items, send to the kitchen, take payment.", "/app/pos", orders > 0))
+	}
+	list = append(list,
+		step("staff", "Invite your team", "Each person gets their own sign-in and role.", "/app/staff", staff > 1 || invites > 0),
+		step("plan", "Choose a plan", "Keep everything when the trial ends.", "/app/billing", t.Status == "active"),
+	)
+	return list
 }
 
 func (s *Server) updateRestaurant(w http.ResponseWriter, r *http.Request) error {

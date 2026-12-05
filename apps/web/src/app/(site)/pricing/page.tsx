@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { getPublicPlans } from "@/lib/server";
 import { PricingClient } from "./pricing-client";
 
@@ -15,6 +16,19 @@ export default async function PricingPage() {
       ) : (
         <PricingClient {...data} />
       )}
+      <section aria-label="Included with every plan" className="mt-16 grid gap-8 border-t border-line pt-10 md:grid-cols-3">
+        {[
+          ["No setup fee", "Pay for the plan and nothing else. No installation charge, no hardware you have to buy from us."],
+          ["We move you over for free", "Send us your current menu and customer list, from another POS or a spreadsheet, and we load them for you."],
+          ["Help from a person", "Email us and someone who knows the product replies, usually within one working day."],
+        ].map(([t, d]) => (
+          <div key={t}>
+            <h2 className="text-[15px] font-semibold text-heading">{t}</h2>
+            <p className="mt-1.5 text-sm leading-6 text-muted">{d}</p>
+          </div>
+        ))}
+      </section>
+      <p className="mt-10 text-sm text-muted">Using another system today? <Link href="/switch" className="font-medium text-brand hover:underline">See how switching works</Link>.</p>
     </div>
   );
 }

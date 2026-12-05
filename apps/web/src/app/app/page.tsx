@@ -11,7 +11,7 @@ import { minsSince, sinceLabel, useLive, useNow } from "@/lib/orders";
 import { countryName } from "@/lib/regions";
 import type { Restaurant } from "@/lib/types";
 
-interface Detail { restaurant: Restaurant & { email: string | null; phone: string | null; address: string | null; taxId: string | null }; checklist: { key: string; label: string; done: boolean; href: string }[] }
+interface Detail { restaurant: Restaurant & { email: string | null; phone: string | null; address: string | null; taxId: string | null }; checklist: { key: string; label: string; hint: string; done: boolean; href: string }[] }
 
 interface Dash {
   sales?: { today: { bills: number; net: number; average: number }; lastWeek: { bills: number; net: number } };
@@ -84,18 +84,22 @@ export default function Home() {
       <PageHeader title={`${greeting()}, ${first}`} description={`${r.name} · ${me.role?.name}`} />
       {r.onboarded && <Today cur={r.currency} />}
       <div className="grid items-start gap-6 lg:grid-cols-[1fr_340px]">
-        <Card title="Get set up" description={data ? (left === 0 ? "All done. Your restaurant is ready for the next steps." : `${left} of ${steps.length} left`) : " "} flush>
+        <Card title="Your first week" description={data ? (left === 0 ? "All done. Your restaurant is ready for service." : `${steps.length - left} of ${steps.length} done`) : " "} flush>
+          {data && steps.length > 0 && <div className="h-1 bg-subtle"><div className="h-full bg-brand transition-[width]" style={{ width: `${((steps.length - left) / steps.length) * 100}%` }} /></div>}
           {!data ? (
             <div className="space-y-3 p-5"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/3" /></div>
           ) : (
             <ul>
               {steps.map((s) => (
                 <li key={s.key} className="border-b border-line last:border-0">
-                  <Link href={s.href} className="flex h-14 items-center gap-3 px-5 hover:bg-subtle">
+                  <Link href={s.href} className="flex min-h-14 items-center gap-3 px-5 py-2.5 hover:bg-subtle">
                     <span className={`flex size-5 shrink-0 items-center justify-center rounded-full ${s.done ? "bg-brand text-brand-ink" : "ring-1 ring-inset ring-line-strong"}`}>
                       {s.done && <IconCheck className="size-3" />}
                     </span>
-                    <span className={`flex-1 text-sm ${s.done ? "text-muted line-through decoration-line-strong" : "font-medium text-heading"}`}>{s.label}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className={`block text-sm ${s.done ? "text-muted line-through decoration-line-strong" : "font-medium text-heading"}`}>{s.label}</span>
+                      {!s.done && <span className="block text-[13px] text-muted">{s.hint}</span>}
+                    </span>
                     <IconArrowRight className="text-faint" />
                   </Link>
                 </li>

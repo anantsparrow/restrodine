@@ -41,6 +41,7 @@ export async function SiteFooter() {
         <span className="flex items-center gap-3"><Logo size={20} /><span>© {new Date().getFullYear()}</span></span>
         <nav className="flex flex-wrap gap-x-5 gap-y-2">
           <Link href="/pricing" className="hover:text-heading">Pricing</Link>
+          <Link href="/switch" className="hover:text-heading">Switching</Link>
           <Link href="/contact" className="hover:text-heading">Contact</Link>
           <Link href="/terms" className="hover:text-heading">Terms</Link>
           <Link href="/privacy" className="hover:text-heading">Privacy</Link>

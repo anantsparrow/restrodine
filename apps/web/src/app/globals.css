@@ -62,6 +62,36 @@
     color-scheme: dark;
   }
 }
+/* The kitchen screen can force dark on any device (Kitchen > Dark screen). */
+:root.theme-dark {
+  --bg: #12151b;
+  --app: #0c0e12;
+  --subtle: #171b22;
+  --hover: #1a1f29;
+  --line: #232935;
+  --line-strong: #323a49;
+  --heading: #f1f3f7;
+  --ink: #d4d9e2;
+  --muted: #97a0b0;
+  --faint: #727b8c;
+  --brand: #4cc9bd;
+  --brand-hover: #6fd6cc;
+  --brand-ink: #0e1116;
+  --brand-soft: #0f2e2c;
+  --ok: #55c98a;
+  --ok-soft: #123222;
+  --bad: #ff7d8f;
+  --bad-soft: #3a1820;
+  --warn: #f3ab55;
+  --warn-soft: #34240f;
+  --neutral-soft: #232935;
+  --code-bg: #090c14;
+  --shadow-control: 0 1px 1px rgb(0 0 0 / 0.3);
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.5);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+  color-scheme: dark;
+}
+
 
 @theme inline {
   --color-bg: var(--bg);
