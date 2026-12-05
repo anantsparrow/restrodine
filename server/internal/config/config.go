@@ -44,7 +44,7 @@ func Load() *Config {
 		Addr:                  get("API_ADDR", ":8890"),
 		WebURL:                strings.TrimRight(get("WEB_URL", "http://localhost:3400"), "/"),
 		APIURL:                strings.TrimRight(get("PUBLIC_API_URL", "http://localhost:8890"), "/"),
-		DomainTarget:          get("CUSTOM_DOMAIN_TARGET", "domains.restrodine.com"),
+		DomainTarget:          get("CUSTOM_DOMAIN_TARGET", "domains.restrodine.net"),
 		AppSecret:             get("APP_SECRET", ""),
 		MediaDir:              get("MEDIA_DIR", "data/media"),
 		RedisURL:              get("REDIS_URL", ""),
@@ -106,8 +106,11 @@ func (c *Config) MissingForProduction() []string {
 		m = append(m, "APP_SECRET (32+ random characters)")
 	}
 	need := map[string]string{"REDIS_URL": c.RedisURL, "TURNSTILE_SITE_KEY": c.TurnstileSiteKey, "TURNSTILE_SECRET": c.TurnstileSecret,
-		"SMTP_HOST": os.Getenv("SMTP_HOST"), "MAIL_FROM": os.Getenv("MAIL_FROM")}
-	for _, k := range []string{"REDIS_URL", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET", "SMTP_HOST", "MAIL_FROM"} {
+		"MAIL_FROM": os.Getenv("MAIL_FROM")}
+	if (os.Getenv("POSTAL_URL") == "" || os.Getenv("POSTAL_KEY") == "") && os.Getenv("SMTP_HOST") == "" {
+		m = append(m, "POSTAL_URL + POSTAL_KEY (or SMTP_HOST)")
+	}
+	for _, k := range []string{"REDIS_URL", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET", "MAIL_FROM"} {
 		if need[k] == "" {
 			m = append(m, k)
 		}

@@ -158,9 +158,14 @@ func sha256hex(s string) string {
 }
 
 func clientIP(r *http.Request) string {
-	// Behind the Next.js proxy (and nginx in production) the first X-Forwarded-For hop is the visitor.
+	// The API is only reachable through our own proxy (Caddy in production, Next.js in development), which
+	// appends the address it saw. Earlier entries come from the visitor and can be made up, so only the last
+	// one is trusted: taking the first would let anyone dodge rate limits with a fake header.
 	if f := r.Header.Get("X-Forwarded-For"); f != "" {
-		return strings.TrimSpace(strings.Split(f, ",")[0])
+		parts := strings.Split(f, ",")
+		if ip := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(ip) != nil {
+			return ip
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

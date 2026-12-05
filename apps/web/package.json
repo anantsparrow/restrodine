@@ -1,6 +1,7 @@
 {
   "name": "@restrodine/web",
   "private": true,
+  "packageManager": "pnpm@10.24.0",
   "type": "module",
   "scripts": {
     "dev": "next dev -p ${WEB_PORT:-3400}",

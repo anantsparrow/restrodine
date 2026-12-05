@@ -1,0 +1,83 @@
+# Production stack for one server. Run from this folder: docker compose --env-file .env up -d --build
+# Only Caddy is published to the internet (80/443). Everything else talks on the private network.
+name: restrodine
+
+x-logs: &logs
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [api, web]
+    <<: *logs
+
+  api:
+    build: { context: .., dockerfile: server/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgres://restrodine:${POSTGRES_PASSWORD}@postgres:5432/restrodine?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      WEB_URL: https://${APP_DOMAIN}
+      PUBLIC_API_URL: https://${APP_DOMAIN}/api
+      MEDIA_DIR: /data/media
+    volumes: [media:/data/media]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    <<: *logs
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        APP_HOSTS: ${APP_DOMAIN},www.${APP_DOMAIN}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      API_INTERNAL_URL: http://api:8890
+      APP_HOSTS: ${APP_DOMAIN},www.${APP_DOMAIN}
+    depends_on: [api]
+    <<: *logs
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: restrodine
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: restrodine
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U restrodine -d restrodine"]
+      interval: 5s
+      retries: 20
+    shm_size: 256mb
+    <<: *logs
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-ttl"]
+    volumes: [redisdata:/data]
+    <<: *logs
+
+volumes:
+  caddy_data:
+  caddy_config:
+  media:
+  pgdata:
+  redisdata:

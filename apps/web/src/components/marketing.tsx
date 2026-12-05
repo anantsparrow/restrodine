@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 /* Product pictures drawn in HTML, so they stay sharp, match the real app and never go stale like screenshots. */
 
-export function BrowserFrame({ children, url = "app.restrodine.com", className = "" }: { children: ReactNode; url?: string; className?: string }) {
+export function BrowserFrame({ children, url = "restrodine.net", className = "" }: { children: ReactNode; url?: string; className?: string }) {
   return (
     <div className={`overflow-hidden rounded-xl bg-bg shadow-[0_24px_60px_-24px_rgb(20_23_31/0.35),0_0_0_1px_rgb(20_23_31/0.08)] ${className}`}>
       <div className="flex h-9 items-center gap-2 border-b border-line bg-subtle px-3">

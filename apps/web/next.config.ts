@@ -10,6 +10,8 @@ const api = process.env.API_INTERNAL_URL ?? "http://localhost:8890";
 
 const config: NextConfig = {
   reactStrictMode: true,
+  // Docker image: a self-contained server in .next/standalone (see apps/web/Dockerfile).
+  ...(process.env.STANDALONE ? { output: "standalone" as const } : {}),
   poweredByHeader: false,
   devIndicators: false,
   // The app talks to the Go API through the same origin, so the session cookie stays first-party.
@@ -24,6 +26,8 @@ const config: NextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          ...(process.env.NODE_ENV === "production" ? [{ key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" }] : []),
         ],
       },
     ];

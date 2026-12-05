@@ -1,0 +1,46 @@
+# Restrodine edge. Certificates for APP_DOMAIN are issued normally; restaurants' own domains get theirs
+# on demand, but only after the API confirms the domain is verified and on a plan that includes it.
+{
+	email {$ACME_EMAIL}
+	on_demand_tls {
+		ask http://api:8890/public/domains/allowed
+	}
+	servers {
+		protocols h1 h2 h3
+	}
+}
+
+(app) {
+	encode zstd gzip
+	# The API sees one X-Forwarded-For value: the address Caddy saw. Anything the visitor sent is dropped.
+	handle_path /api/* {
+		reverse_proxy api:8890 {
+			header_up X-Forwarded-For {remote_host}
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy web:3400 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	header {
+		-Server
+	}
+}
+
+{$APP_DOMAIN} {
+	import app
+}
+
+www.{$APP_DOMAIN} {
+	redir https://{$APP_DOMAIN}{uri} permanent
+}
+
+# Restaurants' own domains (menu.theircafe.com CNAME -> CUSTOM_DOMAIN_TARGET).
+https:// {
+	tls {
+		on_demand
+	}
+	import app
+}

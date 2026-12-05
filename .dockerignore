@@ -1,0 +1,9 @@
+**/node_modules
+**/.next
+server/bin
+server/data
+.env
+.env.*
+.local-credentials
+.git
+**/*.tsbuildinfo
