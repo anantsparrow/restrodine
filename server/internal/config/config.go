@@ -29,6 +29,10 @@ type Config struct {
 	// AdminRequire2FA makes platform admins turn on two-step sign-in (default on in production).
 	AdminRequire2FA bool
 
+	// AnthropicKey turns on the AI menu maker; AIModel picks the Claude model it uses.
+	AnthropicKey string
+	AIModel      string
+
 	StripeSecret          string
 	StripeWebhookSecret   string
 	RazorpayKeyID         string
@@ -54,6 +58,8 @@ func Load() *Config {
 		TurnstileSiteKey:      get("TURNSTILE_SITE_KEY", ""),
 		TurnstileSecret:       get("TURNSTILE_SECRET", ""),
 		AdminRequire2FA:       get("ADMIN_REQUIRE_2FA", map[bool]string{true: "true", false: "false"}[get("APP_ENV", "development") == "production"]) == "true",
+		AnthropicKey:          get("ANTHROPIC_API_KEY", ""),
+		AIModel:               get("AI_MODEL", "claude-opus-5-5"),
 		StripeSecret:          get("STRIPE_SECRET_KEY", ""),
 		StripeWebhookSecret:   get("STRIPE_WEBHOOK_SECRET", ""),
 		RazorpayKeyID:         get("RAZORPAY_KEY_ID", ""),

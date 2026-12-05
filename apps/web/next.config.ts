@@ -14,6 +14,8 @@ const config: NextConfig = {
   ...(process.env.STANDALONE ? { output: "standalone" as const } : {}),
   poweredByHeader: false,
   devIndicators: false,
+  // Requests pass through middleware, which buffers bodies up to this size: menu photos for the AI menu maker are larger than the 10 MB default.
+  experimental: { middlewareClientMaxBodySize: "25mb" },
   // The app talks to the Go API through the same origin, so the session cookie stays first-party.
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${api}/:path*` }];

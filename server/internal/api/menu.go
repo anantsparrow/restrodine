@@ -192,7 +192,7 @@ func (s *Server) getMenu(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return ok(w, map[string]any{"categories": cats, "groups": groups, "allergens": Allergens, "currency": t.Currency, "itemCount": n, "itemLimit": lim, "taxGroups": taxGroups})
+	return ok(w, map[string]any{"categories": cats, "groups": groups, "allergens": Allergens, "currency": t.Currency, "itemCount": n, "itemLimit": lim, "taxGroups": taxGroups, "ai": s.aiEnabled()})
 }
 
 // ---------------------------------------------------------------- categories

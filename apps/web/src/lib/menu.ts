@@ -8,7 +8,7 @@ export interface MenuItem {
 export interface Category { id: string; name: string; description: string; isActive: boolean; availableFrom: string | null; availableTo: string | null; items: MenuItem[] }
 export interface Option { id: string; name: string; price: number; isAvailable: boolean }
 export interface Group { id: string; name: string; min: number; max: number; options: Option[] }
-export interface MenuData { categories: Category[]; groups: Group[]; allergens: string[]; currency: string; itemCount: number; itemLimit: number | null; taxGroups: { id: string; name: string; isDefault: boolean; components: { name: string; rateBp: number }[] }[] }
+export interface MenuData { categories: Category[]; groups: Group[]; allergens: string[]; currency: string; itemCount: number; itemLimit: number | null; ai?: boolean; taxGroups: { id: string; name: string; isDefault: boolean; components: { name: string; rateBp: number }[] }[] }
 
 export const DIETS: { value: Diet; label: string }[] = [
   { value: "veg", label: "Vegetarian" },

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useMe, can } from "@/components/app-shell";
 import { IconClose, IconPlus } from "@/components/icons";
@@ -101,6 +102,7 @@ export default function MenuPage() {
         description={data ? `${data.itemCount}${data.itemLimit != null ? ` of ${data.itemLimit}` : ""} items in ${cats.length} categor${cats.length === 1 ? "y" : "ies"}` : "What guests see when they scan a table's QR code."}
         actions={manage && (tab === "items" ? (
           <>
+            {data?.ai && <Link href="/app/menu/import"><Button disabled={full}>Read menu with AI</Button></Link>}
             <Button onClick={() => setEditingCat({ name: "" })}><IconPlus />Category</Button>
             <Button variant="primary" disabled={!current || full} title={full ? "Your plan's item limit is reached" : undefined} onClick={() => setEditingItem({ categoryId: current?.id, name: "", price: 0, variants: [], groupIds: [], allergens: [], isAvailable: true, isActive: true, diet: null, image: null, imageUrl: null, description: "" })}><IconPlus />Item</Button>
           </>
@@ -120,7 +122,7 @@ export default function MenuPage() {
       ) : tab === "addons" ? (
         <Groups groups={data?.groups ?? []} cats={cats} currency={cur} manage={manage} onEdit={setEditingGroup} onDelete={removeGroup} />
       ) : cats.length === 0 ? (
-        <Card><Empty title="Start with a category" action={manage && <Button variant="primary" onClick={() => setEditingCat({ name: "" })}><IconPlus />Add a category</Button>}>Group your dishes the way your printed menu does: Starters, Mains, Drinks.</Empty></Card>
+        <Card><Empty title="Start with a category" action={manage && <div className="flex flex-wrap justify-center gap-2">{data?.ai && <Link href="/app/menu/import"><Button variant="primary">Photograph your menu</Button></Link>}<Button variant={data?.ai ? "secondary" : "primary"} onClick={() => setEditingCat({ name: "" })}><IconPlus />Add a category</Button></div>}>{data?.ai ? "Photograph your printed menu and the AI fills in every dish and price for you to check, or build it by hand: Starters, Mains, Drinks." : "Group your dishes the way your printed menu does: Starters, Mains, Drinks."}</Empty></Card>
       ) : (
         <div className="grid items-start gap-5 md:grid-cols-[240px_1fr]">
           <nav aria-label="Categories" className={`rounded-[10px] bg-bg p-1.5 shadow-card ring-1 ring-line ${q ? "opacity-50" : ""}`}>
@@ -297,6 +299,15 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
   const err = useFormError();
   const toast = useToast();
   const hasVariants = variants.length > 0;
+  const [writing, setWriting] = useState(false);
+  async function write() {
+    setWriting(true);
+    try {
+      const cat = data.categories.find((c) => c.id === categoryId)?.name ?? "";
+      const r = await api<{ description: string }>("/menu/ai/describe", { method: "POST", body: { name, category: cat, diet, current: description } });
+      setDescription(r.description);
+    } catch (e) { toast((e as Error).message, "bad"); } finally { setWriting(false); }
+  }
 
   async function save() {
     err.clear();
@@ -331,7 +342,14 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
       <form className="space-y-5 pb-20" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <ImagePicker url={image?.url ?? null} onChange={setImage} aspect="aspect-[16/9]" hint="A real photo of the dish sells it. JPG, PNG or WebP, up to 5 MB." />
         <Field id="it-name" label="Name" error={err.field("name")}><Input id="it-name" autoFocus={!item.id} value={name} onChange={(e) => setName(e.target.value)} placeholder="Masala dosa" invalid={!!err.field("name")} /></Field>
-        <Field id="it-desc" label="Description" hint="Optional. What's in it, how it's served." error={err.field("description")}><Textarea id="it-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+        <div>
+          <Field id="it-desc" label="Description" hint="Optional. What's in it, how it's served." error={err.field("description")}><Textarea id="it-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+          {data.ai && (
+            <button type="button" disabled={writing || !name.trim()} onClick={() => void write()} className="mt-1 text-[13px] font-medium text-brand disabled:text-faint">
+              {writing ? "Writing…" : description.trim() ? "Rewrite with AI" : "Write with AI"}
+            </button>
+          )}
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <Field id="it-cat" label="Category" error={err.field("categoryId")}>
             <Select id="it-cat" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>{data.categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>
