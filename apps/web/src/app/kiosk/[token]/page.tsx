@@ -6,6 +6,7 @@ import { ItemSheet } from "@/components/item-sheet";
 import { DietMark } from "@/components/menu-bits";
 import { api, ApiError } from "@/lib/client";
 import { money } from "@/lib/format";
+import { QR } from "@/components/qr";
 import { type CartLine, type GuestCheckout, onAccent } from "@/lib/guest";
 import { type Category, type Group, type MenuItem, fromPrice } from "@/lib/menu";
 
@@ -21,11 +22,12 @@ interface KioskMenu {
 }
 interface Quote { subtotal: number; serviceCharge: number; serviceBp: number; taxes: { name: string; rateBp: number; amount: number }[]; taxInclusive: boolean; rounding: number; total: number }
 interface Placed { token: string; number: number; payment?: GuestCheckout }
-interface Done { number: number; paid: boolean; total: number }
+interface Done { number: number; paid: boolean; total: number; token?: string }
 
 const IDLE_MS = 90_000;   // no touch for this long on the menu asks "Still there?"
 const WARN_S = 15;        // seconds the question stays before starting over
 const DONE_S = 20;        // the order number stays this long
+const DONE_UPI_S = 60;    // longer when there is a UPI code to scan
 const REFRESH_MS = 5 * 60_000;
 
 function Kiosk() {
@@ -61,7 +63,7 @@ function Kiosk() {
     if (!returning) return;
     api<{ number: number; paymentStatus: string; total: number }>(`/public/orders/${returning}`).then((o) => {
       if (simulate && o.paymentStatus === "pending") return;
-      setDone({ number: o.number, paid: o.paymentStatus === "paid", total: o.total });
+      setDone({ number: o.number, paid: o.paymentStatus === "paid", total: o.total, token: returning });
       setStage("done");
     }, () => reset());
   }, [returning, simulate, reset]);
@@ -87,7 +89,7 @@ function Kiosk() {
           if (!paid) return; // redirected to the payment page, or the guest closed it: the order waits for payment at the counter
           setDone({ number: p.number, paid: true, total });
         } else {
-          setDone({ number: p.number, paid: false, total });
+          setDone({ number: p.number, paid: false, total, token: p.token });
         }
         setLines([]);
         setStage("done");
@@ -148,6 +150,14 @@ function Closed({ data }: { data: KioskMenu }) {
 
 function OrderNumber({ done, currency, accent, ink, onNext }: { done: Done; currency: string; accent: string; ink: string; onNext: () => void }) {
   const [left, setLeft] = useState(DONE_S);
+  // Unpaid: offer the restaurant's UPI with the exact amount, so the guest can pay from their phone right here.
+  const [upi, setUpi] = useState<string | null>(null);
+  useEffect(() => {
+    if (done.paid || !done.token) return;
+    api<{ upi: { link: string } | null }>(`/public/orders/${done.token}`).then((o) => {
+      if (o.upi?.link) { setUpi(o.upi.link); setLeft(DONE_UPI_S); }
+    }).catch(() => {});
+  }, [done.paid, done.token]);
   useEffect(() => {
     const id = setInterval(() => setLeft((s) => s - 1), 1000);
     return () => clearInterval(id);
@@ -158,8 +168,17 @@ function OrderNumber({ done, currency, accent, ink, onNext }: { done: Done; curr
       <p className="text-[22px] text-muted">Your order number</p>
       <p className="mt-2 text-[160px] leading-none font-semibold tracking-[-0.04em] tabular-nums" style={{ color: accent }}>{done.number}</p>
       <p className="mt-8 max-w-[560px] text-[26px] leading-snug font-medium text-heading">
-        {done.paid ? "Paid. We'll call this number when it's ready." : `Please pay ${money(done.total, currency, { exact: true })} at the counter. Tell them number ${done.number}.`}
+        {done.paid ? "Paid. We'll call this number when it's ready." : upi ? `Pay ${money(done.total, currency, { exact: true })} by UPI below, or at the counter. Tell them number ${done.number}.` : `Please pay ${money(done.total, currency, { exact: true })} at the counter. Tell them number ${done.number}.`}
       </p>
+      {upi && (
+        <div className="mt-8 flex items-center gap-6 rounded-2xl bg-bg p-5 text-left ring-1 ring-line">
+          <QR text={upi} size={176} />
+          <div className="max-w-[260px]">
+            <p className="text-[22px] font-semibold text-heading">Scan with any UPI app</p>
+            <p className="mt-1 text-[17px] text-muted">The amount is filled in. Show the payment at the counter.</p>
+          </div>
+        </div>
+      )}
       <button type="button" onClick={onNext} className="mt-14 h-16 rounded-2xl px-10 text-[20px] font-semibold" style={{ background: accent, color: ink }}>Done</button>
       <p className="mt-4 text-[15px] text-muted tabular-nums">This screen starts over in {Math.max(left, 0)} s</p>
     </main>
