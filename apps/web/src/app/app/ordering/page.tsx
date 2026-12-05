@@ -11,7 +11,11 @@ import { ThemePicker } from "@/components/theme-picker";
 interface Settings {
   enabled: boolean; payMode: "later" | "now" | "either"; takeaway: boolean; accent: string; theme: string; logo: string | null; cover: string | null;
   welcome: string; askName: boolean; askPhone: boolean; autoAccept: boolean; gateway: "stripe" | "razorpay" | null; gatewayPublic: string | null;
+  hours: Record<string, [string, string][]>;
 }
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const hoursText = (h: Record<string, [string, string][]>) => Object.fromEntries(DAYS.map((_, i) => [String(i), (h[String(i)] ?? []).map(([a, b]) => `${a}-${b}`).join(", ")]));
 interface OrderingData { settings: Settings; logoUrl: string | null; coverUrl: string | null; hasSecret: boolean; onlinePayments: boolean; gatewayInUse: string; slug: string; planHasOnlinePayments: boolean; planHasWaiter: boolean }
 
 const ACCENTS = ["#0e7470", "#b4532a", "#9a3b5b", "#2f5aa8", "#3d6b2e", "#14171f"];
@@ -36,6 +40,8 @@ export default function OrderingPage() {
   const [logo, setLogo] = useState<{ name: string; url: string } | null>(null);
   const [cover, setCover] = useState<{ name: string; url: string } | null>(null);
   const [secret, setSecret] = useState("");
+  // Ordering hours as typed, per weekday: "12:00-15:00, 19:00-23:00". null: any time.
+  const [hours, setHours] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const err = useFormError();
   const toast = useToast();
@@ -46,6 +52,7 @@ export default function OrderingPage() {
     setLogo(data.settings.logo && data.logoUrl ? { name: data.settings.logo, url: data.logoUrl } : null);
     setCover(data.settings.cover && data.coverUrl ? { name: data.settings.cover, url: data.coverUrl } : null);
     setSecret("");
+    setHours(Object.keys(data.settings.hours ?? {}).length ? hoursText(data.settings.hours) : null);
   }, [data]);
 
   if (loading || !data || !s) return <div className="space-y-4"><Skeleton className="h-10 w-48" /><Skeleton className="h-64" /><Skeleton className="h-64" /></div>;
@@ -53,10 +60,19 @@ export default function OrderingPage() {
 
   async function save() {
     if (!s) return;
-    setBusy(true);
     err.clear();
+    const parsed: Record<string, [string, string][]> = {};
+    if (hours) {
+      for (const [d, v] of Object.entries(hours)) {
+        const ranges = v.split(",").map((x) => x.trim()).filter(Boolean).map((x) => x.split("-").map((y) => y.trim().padStart(5, "0")) as [string, string]);
+        if (ranges.some((r) => r.length !== 2 || !/^\d{2}:\d{2}$/.test(r[0]) || !/^\d{2}:\d{2}$/.test(r[1]))) return err.set({ field: "hours", message: `Check ${DAYS[Number(d)]}: write times like 11:00-15:00, 19:00-23:30.` });
+        if (ranges.length) parsed[d] = ranges;
+      }
+      if (!Object.keys(parsed).length) return err.set({ field: "hours", message: "Add the hours for at least one day, or turn ordering hours off." });
+    }
+    setBusy(true);
     try {
-      await api("/ordering", { method: "PUT", body: { ...s, logo: logo?.name ?? null, cover: cover?.name ?? null, gatewaySecret: secret || undefined } });
+      await api("/ordering", { method: "PUT", body: { ...s, hours: parsed, logo: logo?.name ?? null, cover: cover?.name ?? null, gatewaySecret: secret || undefined } });
       toast("Ordering settings saved");
       void reload();
     } catch (e) {
@@ -96,6 +112,21 @@ export default function OrderingPage() {
             </Row>
           </div>
           {!data.planHasWaiter && <p className="mt-4 text-[13px] text-muted">The &ldquo;call a waiter&rdquo; button needs a higher plan. <Link href="/app/billing" className="font-medium text-brand hover:underline">See plans</Link></p>}
+        </Card>
+
+        <Card title="Ordering hours" description="Outside these hours guests can still read the menu, but can't order.">
+          <Row title="Only take phone orders in these hours" hint={hours ? "On. A day left empty takes no phone orders." : "Off. Guests can order whenever ordering is on."}>
+            <Switch checked={!!hours} onChange={(v) => setHours(v ? hoursText({ "0": [["11:00", "23:00"]], "1": [["11:00", "23:00"]], "2": [["11:00", "23:00"]], "3": [["11:00", "23:00"]], "4": [["11:00", "23:00"]], "5": [["11:00", "23:00"]], "6": [["11:00", "23:00"]] }) : null)} label="Only take phone orders in these hours" />
+          </Row>
+          {hours && (
+            <div className="mt-4 space-y-2">
+              {DAYS.map((d, i) => (
+                <label key={d} className="flex items-center gap-3 text-sm"><span className="w-24 shrink-0 text-muted">{d}</span><Input value={hours[String(i)]} onChange={(e) => setHours({ ...hours, [String(i)]: e.target.value })} aria-label={`${d} ordering hours`} placeholder="No phone orders" /></label>
+              ))}
+              <p className="text-[13px] text-muted">Times like 11:00-15:00, 19:00-23:30. A late night like 19:00-01:00 runs past midnight.</p>
+            </div>
+          )}
+          {err.field("hours") && <p role="alert" className="mt-2 text-[13px] text-bad">{err.field("hours")}</p>}
         </Card>
 
         <Card title="Payment" description="When guests pay for phone orders.">

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { can, useMe } from "@/components/app-shell";
 import { useToast } from "@/components/toast";
-import { Badge, Button, Card, Dialog, Empty, Field, Input, Menu, PageHeader, Segmented, Select, Skeleton, Switch } from "@/components/ui";
+import { Badge, Banner, Button, Card, Dialog, Empty, Field, Input, Menu, PageHeader, Segmented, Select, Skeleton, Switch } from "@/components/ui";
 import { api, useApi } from "@/lib/client";
 import { printBill } from "@/lib/print";
 import { money } from "@/lib/format";
@@ -36,6 +36,7 @@ const since = sinceLabel;
 export default function OrdersPage() {
   const { me } = useMe();
   const [view, setView] = useState<"board" | "today">("board");
+  const { data: dayClose } = useApi<{ orders: unknown[]; registers: unknown[] }>(me && can(me, "orders.manage") ? "/day-close" : null);
   const { data, loading, reload, setData } = useApi<OrdersData>(`/orders?view=${view === "board" ? "active" : "today"}`);
   const toast = useToast();
   const now = useNow();
@@ -99,6 +100,7 @@ export default function OrdersPage() {
 
   const orders = data?.orders ?? [];
   const requests = data?.requests ?? [];
+  const leftover = dayClose ? dayClose.orders.length + dayClose.registers.length : 0;
 
   return (
     <div>
@@ -114,6 +116,12 @@ export default function OrdersPage() {
         </>}
       />
 
+      {leftover > 0 && (
+        <div className="mb-5"><Banner tone="warn">
+          {dayClose!.orders.length > 0 ? `${dayClose!.orders.length} order${dayClose!.orders.length === 1 ? " is" : "s are"} still open from before today` : "A cash drawer is still open from before today"}.{" "}
+          <Link href="/app/close-day" className="font-medium underline underline-offset-2">Close the day</Link>
+        </Banner></div>
+      )}
       {requests.length > 0 && (
         <div className="mb-5 flex flex-wrap gap-2" role="status" aria-live="polite">
           {requests.map((r) => (

@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,13 +38,43 @@ type orderingSettings struct {
 	AutoAccept    bool    `json:"autoAccept"`
 	Gateway       *string `json:"gateway"`
 	GatewayPublic *string `json:"gatewayPublic"`
-	sealed        []byte
+	// Hours limits phone ordering to opening hours: weekday ("0" = Sunday) → [open, close] pairs. Empty: any time.
+	Hours  map[string][][2]string `json:"hours"`
+	sealed []byte
+}
+
+// orderingHoursOpen says whether now falls in the ordering hours, and if not, when ordering opens next today.
+func orderingHoursOpen(hours map[string][][2]string, now time.Time) (bool, string) {
+	if len(hours) == 0 {
+		return true, ""
+	}
+	today := strconv.Itoa(int(now.Weekday()))
+	yesterday := strconv.Itoa(int(now.AddDate(0, 0, -1).Weekday()))
+	hm := now.Format("15:04")
+	for _, rg := range hours[today] {
+		if (rg[0] < rg[1] && hm >= rg[0] && hm < rg[1]) || (rg[0] > rg[1] && hm >= rg[0]) {
+			return true, ""
+		}
+	}
+	// Last night's hours that run past midnight.
+	for _, rg := range hours[yesterday] {
+		if rg[0] > rg[1] && hm < rg[1] {
+			return true, ""
+		}
+	}
+	next := ""
+	for _, rg := range hours[today] {
+		if rg[0] > hm && (next == "" || rg[0] < next) {
+			next = rg[0]
+		}
+	}
+	return false, next
 }
 
 func (s *Server) loadOrdering(ctx context.Context, restaurantID string) (*orderingSettings, error) {
 	var o orderingSettings
-	err := s.DB.QueryRow(ctx, `SELECT enabled, pay_mode, takeaway, accent, theme, logo, cover, welcome, ask_name, ask_phone, gateway, gateway_public, gateway_secret, auto_accept FROM ordering_settings WHERE restaurant_id=$1`, restaurantID).
-		Scan(&o.Enabled, &o.PayMode, &o.Takeaway, &o.Accent, &o.Theme, &o.Logo, &o.Cover, &o.Welcome, &o.AskName, &o.AskPhone, &o.Gateway, &o.GatewayPublic, &o.sealed, &o.AutoAccept)
+	err := s.DB.QueryRow(ctx, `SELECT enabled, pay_mode, takeaway, accent, theme, logo, cover, welcome, ask_name, ask_phone, gateway, gateway_public, gateway_secret, auto_accept, hours FROM ordering_settings WHERE restaurant_id=$1`, restaurantID).
+		Scan(&o.Enabled, &o.PayMode, &o.Takeaway, &o.Accent, &o.Theme, &o.Logo, &o.Cover, &o.Welcome, &o.AskName, &o.AskPhone, &o.Gateway, &o.GatewayPublic, &o.sealed, &o.AutoAccept, &o.Hours)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if _, err := s.DB.Exec(ctx, `INSERT INTO ordering_settings (restaurant_id) VALUES ($1) ON CONFLICT DO NOTHING`, restaurantID); err != nil {
 			return nil, err
@@ -118,6 +150,20 @@ func (s *Server) putOrdering(w http.ResponseWriter, r *http.Request) error {
 	if len(b.Welcome) > 300 {
 		return invalid("welcome", "Keep the welcome note under 300 characters.")
 	}
+	if b.Hours == nil {
+		b.Hours = map[string][][2]string{}
+	}
+	for d, ranges := range b.Hours {
+		if len(d) != 1 || d[0] < '0' || d[0] > '6' || len(ranges) > 4 {
+			return invalid("hours", "Check the ordering hours.")
+		}
+		for _, rg := range ranges {
+			if !hhmm.MatchString(rg[0]) || !hhmm.MatchString(rg[1]) || rg[0] == rg[1] {
+				return invalid("hours", "Enter times like 12:00 to 15:00.")
+			}
+		}
+	}
+	hours, _ := json.Marshal(b.Hours)
 	var err error
 	if b.Logo, err = s.checkMedia("logo", b.Logo); err != nil {
 		return err
@@ -141,8 +187,8 @@ func (s *Server) putOrdering(w http.ResponseWriter, r *http.Request) error {
 	if b.Gateway == nil {
 		pub = nil
 	}
-	if _, err := s.DB.Exec(ctx, `UPDATE ordering_settings SET enabled=$2, pay_mode=$3, takeaway=$4, accent=$5, logo=$6, cover=$7, welcome=$8, ask_name=$9, ask_phone=$10, gateway=$11, gateway_public=$12, auto_accept=$13, theme=$14, updated_at=now() WHERE restaurant_id=$1`,
-		t.RestaurantID, b.Enabled, b.PayMode, b.Takeaway, strings.ToLower(b.Accent), b.Logo, b.Cover, strings.TrimSpace(b.Welcome), b.AskName, b.AskPhone, b.Gateway, pub, b.AutoAccept, b.Theme); err != nil {
+	if _, err := s.DB.Exec(ctx, `UPDATE ordering_settings SET enabled=$2, pay_mode=$3, takeaway=$4, accent=$5, logo=$6, cover=$7, welcome=$8, ask_name=$9, ask_phone=$10, gateway=$11, gateway_public=$12, auto_accept=$13, theme=$14, hours=$15, updated_at=now() WHERE restaurant_id=$1`,
+		t.RestaurantID, b.Enabled, b.PayMode, b.Takeaway, strings.ToLower(b.Accent), b.Logo, b.Cover, strings.TrimSpace(b.Welcome), b.AskName, b.AskPhone, b.Gateway, pub, b.AutoAccept, b.Theme, hours); err != nil {
 		return err
 	}
 	switch {
@@ -217,6 +263,12 @@ func (g *guestPlace) orderingOpen() (bool, string) {
 		return false, "Ordering from your phone is paused right now. Please order with your server."
 	case g.TableID == nil && !g.Settings.Takeaway && !g.deliveryOpen():
 		return false, "Scan the QR code on your table to order."
+	}
+	if open, next := orderingHoursOpen(g.Settings.Hours, localNow(g.Timezone)); !open {
+		if next != "" {
+			return false, "We're not taking orders yet. Ordering opens at " + next + ". You can still look at the menu."
+		}
+		return false, "We're closed for orders right now. You can still look at the menu."
 	}
 	return true, ""
 }
@@ -461,6 +513,24 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// One running bill per table: a second round from the same table joins the order already open on it, so the
+	// table gets one bill. Not for guests paying now (that payment is for this round), not once the bill is printed,
+	// and, when staff accept phone orders by hand, only while the open order still waits for them.
+	if typ == "dine_in" && g.Kiosk == nil && g.TableID != nil && !payOnline {
+		var runID, runStatus string
+		var runToken *string
+		var runNumber int
+		err := tx.QueryRow(ctx, `SELECT id, status, guest_token, number FROM orders WHERE table_id=$1 AND status NOT IN ('completed','cancelled')
+			AND payment_status <> 'paid' AND bill_no IS NULL AND NOT awaiting_payment AND created_at > now() - interval '12 hours'
+			ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, *g.TableID).Scan(&runID, &runStatus, &runToken, &runNumber)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		auto := g.Settings.AutoAccept && g.has("kot")
+		if err == nil && (runStatus == "placed" || auto) {
+			return s.addToRunningOrder(w, r, tx, g, runID, runStatus, runToken, runNumber, lines, b.Note, auto)
+		}
+	}
 	number, err := nextNumber(ctx, tx, "order_counters", g.RestaurantID, g.Timezone)
 	if err != nil {
 		return err
@@ -530,6 +600,40 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 }
 
 // autoAccept sends a placed guest order to the kitchen when the restaurant accepts orders automatically.
+// addToRunningOrder puts a guest's next round on the order already open at their table.
+func (s *Server) addToRunningOrder(w http.ResponseWriter, r *http.Request, tx pgx.Tx, g *guestPlace, orderID, status string, token *string, number int, lines []pricedLine, note string, auto bool) error {
+	ctx := r.Context()
+	if err := insertLines(ctx, tx, orderID, lines); err != nil {
+		return err
+	}
+	// An order a waiter opened has no guest link yet; the table's guests now share one.
+	if token == nil {
+		t := randomToken(18)
+		if _, err := tx.Exec(ctx, `UPDATE orders SET guest_token=$2 WHERE id=$1`, orderID, t); err != nil {
+			return err
+		}
+		token = &t
+	}
+	if n := strings.TrimSpace(note); n != "" {
+		if _, err := tx.Exec(ctx, `UPDATE orders SET note=left(trim(both ' ' from coalesce(note || ' / ', '') || $2), 300) WHERE id=$1`, orderID, n); err != nil {
+			return err
+		}
+	}
+	if status != "placed" && auto {
+		if _, err := sendKOT(ctx, tx, orderID, nil); err != nil {
+			return err
+		}
+	}
+	if err := syncOrder(ctx, tx, orderID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.notify(ctx, Event{RestaurantID: g.RestaurantID, BranchID: g.BranchID, Kind: "order", ID: orderID})
+	return ok(w, map[string]any{"token": *token, "number": number, "added": true})
+}
+
 func autoAccept(ctx context.Context, q dbtx, orderID string, on bool) error {
 	if !on {
 		return nil

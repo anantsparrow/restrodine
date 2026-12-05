@@ -101,6 +101,8 @@ func (s *Server) Routes() http.Handler {
 	tenant("GET /menu/items/{id}/branches", "menu.manage", "menu", s.getItemBranches)
 	tenant("PUT /menu/items/{id}/branches", "menu.manage", "menu", s.putItemBranches)
 	tenant("POST /menu/items/{id}/sold-out", "menu.manage|kitchen.view|orders.manage|pos.use", "menu", s.setSoldOut)
+	tenant("GET /day-close", "orders.manage", "", s.getDayClose)
+	tenant("POST /day-close", "orders.manage", "", s.postDayClose)
 	tenant("GET /sold-out", "menu.manage|kitchen.view|orders.manage|pos.use", "menu", s.soldOutBoard)
 	tenant("DELETE /menu/groups/{id}", "menu.manage", "menu", s.deleteGroup)
 
