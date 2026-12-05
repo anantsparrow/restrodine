@@ -19,6 +19,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/menu", label: "Menu", Icon: IconBook, show: (me) => can(me, "menu.view") && has(me, "menu") },
       { href: "/app/sold-out", label: "Sold out", Icon: IconLayers, show: (me) => has(me, "menu") && (can(me, "menu.manage") || can(me, "kitchen.view") || can(me, "orders.manage") || can(me, "pos.use")) },
       { href: "/app/ordering", label: "Ordering", Icon: IconPhone, show: (me) => can(me, "settings.manage") && has(me, "qr_ordering") },
+      { href: "/app/kiosks", label: "Kiosks", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "kiosk") },
     ],
   },
   {
@@ -54,7 +55,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/branches", label: "Branches", Icon: IconMapPin, show: (me) => can(me, "branches.manage") },
       { href: "/app/print-studio", label: "Print studio", Icon: IconLayers, show: (me) => can(me, "settings.manage") },
       { href: "/app/printers", label: "Printers", Icon: IconPrint, show: (me) => can(me, "settings.manage") },
-      { href: "/app/devices", label: "Devices", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "multi_pos", "kiosk") },
+      { href: "/app/devices", label: "Tills", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "multi_pos") },
       { href: "/app/domain", label: "Domain", Icon: IconGlobe, show: (me) => can(me, "settings.manage") && has(me, "custom_domain") },
       { href: "/app/developers", label: "API and webhooks", Icon: IconKey, show: (me) => can(me, "api.manage") && has(me, "api") },
     ],

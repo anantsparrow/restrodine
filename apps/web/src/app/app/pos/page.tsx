@@ -610,8 +610,8 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
           )}
           {lines.length > 0 || !o ? (
             <div className="flex gap-2">
-              {canUndo && <Button onClick={undo} title="Undo (Ctrl+Z)">Undo</Button>}
-              {lines.length > 0 && <Button onClick={() => changeLines(() => [])}>Clear</Button>}
+              {canUndo && <Button size="lg" onClick={undo} title="Undo (Ctrl+Z)">Undo</Button>}
+              {lines.length > 0 && <Button size="lg" onClick={() => changeLines(() => [])}>Clear</Button>}
               <Button variant="primary" size="lg" className="flex-1" busy={busy} disabled={!lines.length || (delivery && (!customer.phone.trim() || !customer.name.trim() || customer.address.trim().length < 5))}
                 title={delivery && lines.length ? "Add the customer's name, phone and address" : undefined} onClick={() => void send()}>
                 {data.kitchen && o?.status !== "placed" ? `Send to kitchen · ${money(newTotal, cur)}` : `Save · ${money(newTotal, cur)}`}
