@@ -27,7 +27,9 @@ type Checkout struct {
 	URL string `json:"url,omitempty"`
 	// Razorpay: open Razorpay Checkout with these.
 	Razorpay *RazorpayOrder `json:"razorpay,omitempty"`
-	Ref      string         `json:"-"`
+	// PayU: post this form to PayU.
+	PayU *PayUForm `json:"payu,omitempty"`
+	Ref  string    `json:"-"`
 }
 
 type RazorpayOrder struct {

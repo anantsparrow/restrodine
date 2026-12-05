@@ -178,9 +178,24 @@ function CheckoutDialog({ plan, cycle, gateways, switching, onClose, onPaid }: {
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ gateway: string; url?: string; razorpay?: RazorpayOrder; paymentId: string; paid?: boolean }>("/billing/checkout", { method: "POST", body: { planId: plan.id, cycle, gateway } });
+      const res = await api<{ gateway: string; url?: string; razorpay?: RazorpayOrder; payu?: { url: string; fields: Record<string, string> }; paymentId: string; paid?: boolean }>("/billing/checkout", { method: "POST", body: { planId: plan.id, cycle, gateway } });
       if (res.paid) return onPaid(res.paymentId);
       if (res.url) return void (window.location.href = res.url);
+      if (res.payu) {
+        // PayU's hosted checkout takes a signed form post; it sends the browser back to us when done.
+        const form = document.createElement("form");
+        form.method = "POST";
+        form.action = res.payu.url;
+        for (const [k, v] of Object.entries(res.payu.fields)) {
+          const input = document.createElement("input");
+          input.type = "hidden";
+          input.name = k;
+          input.value = v;
+          form.appendChild(input);
+        }
+        document.body.appendChild(form);
+        return form.submit();
+      }
       if (res.razorpay) {
         await loadRazorpay();
         const o = res.razorpay;

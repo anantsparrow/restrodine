@@ -38,6 +38,14 @@ type Config struct {
 	RazorpayKeyID         string
 	RazorpayKeySecret     string
 	RazorpayWebhookSecret string
+
+	// PayU takes plan payments in India (UPI, cards, netbanking, wallets). PayUSimulator is a fake PayU
+	// for local development: no money moves, and production refuses to start with it on.
+	PayUKey        string
+	PayUSalt       string
+	PayUPaymentURL string
+	PayUVerifyURL  string
+	PayUSimulator  bool
 }
 
 func (c *Config) Production() bool { return c.Env == "production" }
@@ -65,6 +73,11 @@ func Load() *Config {
 		RazorpayKeyID:         get("RAZORPAY_KEY_ID", ""),
 		RazorpayKeySecret:     get("RAZORPAY_KEY_SECRET", ""),
 		RazorpayWebhookSecret: get("RAZORPAY_WEBHOOK_SECRET", ""),
+		PayUKey:               get("PAYU_KEY", ""),
+		PayUSalt:              get("PAYU_SALT", ""),
+		PayUPaymentURL:        get("PAYU_PAYMENT_URL", "https://test.payu.in/_payment"),
+		PayUVerifyURL:         get("PAYU_VERIFY_URL", "https://test.payu.in/merchant/postservice.php?form=2"),
+		PayUSimulator:         get("PAYU_SIMULATOR", "false") == "true",
 	}
 }
 
@@ -126,6 +139,12 @@ func (c *Config) MissingForProduction() []string {
 	}
 	if strings.HasPrefix(c.WebURL, "http://") {
 		m = append(m, "WEB_URL (https)")
+	}
+	if c.PayUSimulator {
+		m = append(m, "PAYU_SIMULATOR=false (the fake PayU is for local development only)")
+	}
+	if c.PayUKey != "" && (strings.Contains(c.PayUPaymentURL, "test.payu.in") || strings.Contains(c.PayUVerifyURL, "test.payu.in")) {
+		m = append(m, "PAYU_PAYMENT_URL and PAYU_VERIFY_URL (live PayU, not test.payu.in)")
 	}
 	return m
 }

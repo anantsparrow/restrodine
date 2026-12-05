@@ -37,6 +37,14 @@ func (s *Server) Routes() http.Handler {
 	h("POST /invites/{token}/accept", s.acceptInvite)
 	h("POST /webhooks/stripe", s.stripeWebhook)
 	h("POST /webhooks/razorpay", s.razorpayWebhook)
+	// PayU posts these from its own site (and the browser comes back through the first): no session, no JSON.
+	h("POST /billing/payu/return", s.payuReturn)
+	h("POST /webhooks/payu", s.payuWebhook)
+	if s.Cfg.PayUSimulator && !s.Cfg.Production() && s.PayU != nil {
+		h("POST /dev/payu/pay", s.payuSimPay)
+		h("POST /dev/payu/complete", s.payuSimComplete)
+		h("POST /dev/payu/verify", s.payuSimVerify)
+	}
 
 	// Signed in
 	user("GET /me", s.me)

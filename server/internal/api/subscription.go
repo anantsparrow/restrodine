@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,13 @@ import (
 // gateways lists the ways a restaurant can pay for its plan. The simulator exists only outside production.
 func (s *Server) gateways() []map[string]any {
 	out := []map[string]any{}
+	if s.PayU != nil {
+		label := "UPI, cards, netbanking and wallets (PayU)"
+		if s.Cfg.PayUSimulator {
+			label += " · test mode"
+		}
+		out = append(out, map[string]any{"id": "payu", "label": label})
+	}
 	if s.Razorpay != nil {
 		out = append(out, map[string]any{"id": "razorpay", "label": "UPI, cards and netbanking (Razorpay)"})
 	}
@@ -140,6 +148,23 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) error {
 	if !available[gw] {
 		return invalid("gateway", "Choose how to pay.")
 	}
+	// PayU needs a phone number on every payment: the restaurant's own.
+	var phone string
+	if gw == "payu" {
+		var raw *string
+		if err := s.DB.QueryRow(ctx, `SELECT phone FROM restaurants WHERE id=$1`, t.RestaurantID).Scan(&raw); err != nil {
+			return err
+		}
+		if raw != nil {
+			phone = payuPhone(*raw)
+		}
+		if len(phone) < 10 {
+			return invalid("gateway", "PayU needs your restaurant's phone number. Add it in Settings, then pay.")
+		}
+		if p.Currency != "INR" {
+			return invalid("gateway", "PayU takes payments in rupees only.")
+		}
+	}
 	var paymentID string
 	if err := s.DB.QueryRow(ctx, `INSERT INTO payments (restaurant_id, plan_id, cycle, amount, currency, gateway, status, created_by) VALUES ($1,$2,$3,$4,$5,$6,'pending',$7) RETURNING id`,
 		t.RestaurantID, p.ID, b.Cycle, *price, p.Currency, gw, u.ID).Scan(&paymentID); err != nil {
@@ -157,6 +182,14 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) error {
 		co, err = s.Stripe.Checkout(ctx, req)
 	case "razorpay":
 		co, err = s.Razorpay.Checkout(ctx, req)
+	case "payu":
+		txn := billing.PayUTxnID(randomToken(12))
+		name := strings.TrimSpace(u.Name)
+		if name == "" {
+			name = t.Name
+		}
+		form := s.PayU.Form(txn, *price, truncate("Restrodine "+p.Name+" "+b.Cycle, 100), truncate(name, 60), u.Email, phone, s.Cfg.WebURL+"/api/billing/payu/return", paymentID)
+		co = &billing.Checkout{Gateway: "payu", PayU: &form, Ref: txn}
 	case "simulator":
 		co = &billing.Checkout{Gateway: "simulator", URL: s.Cfg.WebURL + "/app/billing/simulator/" + paymentID, Ref: "sim_" + paymentID}
 	}
@@ -169,7 +202,7 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "billing.checkout", map[string]any{"paymentId": paymentID, "plan": p.Name, "cycle": b.Cycle, "gateway": gw})
-	return ok(w, map[string]any{"gateway": co.Gateway, "url": co.URL, "razorpay": co.Razorpay, "paymentId": paymentID})
+	return ok(w, map[string]any{"gateway": co.Gateway, "url": co.URL, "razorpay": co.Razorpay, "payu": co.PayU, "paymentId": paymentID})
 }
 
 // settle marks a payment paid and moves the restaurant onto the plan. It is safe to call twice:
@@ -238,6 +271,14 @@ func (s *Server) paymentStatus(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			status = "paid"
+		}
+	}
+	// PayU: ask PayU itself, so the plan is active even if its webhook is late or never configured.
+	if status == "pending" && gw == "payu" {
+		if st, err := s.settlePayU(ctx, r.PathValue("id")); err == nil {
+			status = st
+		} else {
+			log.Printf("payu: status check for %s: %v", r.PathValue("id"), err)
 		}
 	}
 	return ok(w, map[string]any{"status": status})

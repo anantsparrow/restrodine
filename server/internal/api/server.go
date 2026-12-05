@@ -34,6 +34,7 @@ type Server struct {
 	DB       *pgxpool.Pool
 	Stripe   *billing.Stripe
 	Razorpay *billing.Razorpay
+	PayU     *billing.PayU
 	Mail     Mailer
 	Redis    *redis.Client
 	limiter  *limiter
@@ -54,6 +55,14 @@ func New(cfg *config.Config, db *pgxpool.Pool) *Server {
 	}
 	if cfg.RazorpayKeyID != "" && cfg.RazorpayKeySecret != "" {
 		s.Razorpay = &billing.Razorpay{KeyID: cfg.RazorpayKeyID, KeySecret: cfg.RazorpayKeySecret, WebhookSecret: cfg.RazorpayWebhookSecret}
+	}
+	if cfg.PayUKey != "" && cfg.PayUSalt != "" {
+		s.PayU = &billing.PayU{Key: cfg.PayUKey, Salt: cfg.PayUSalt, PaymentURL: cfg.PayUPaymentURL, VerifyURL: cfg.PayUVerifyURL}
+		if cfg.PayUSimulator && !cfg.Production() {
+			// The fake PayU lives on this API: the browser reaches it through the web app, the server directly.
+			s.PayU.PaymentURL = cfg.WebURL + "/api/dev/payu/pay"
+			s.PayU.VerifyURL = "http://127.0.0.1" + cfg.Addr + "/dev/payu/verify"
+		}
 	}
 	return s
 }
