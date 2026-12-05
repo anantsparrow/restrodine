@@ -40,8 +40,9 @@ export default function Captain() {
   const tables = data.tables.filter((t) => area === "all" || t.areaId === area);
 
   return (
-    <div className="mx-auto max-w-[720px] pb-10">
-      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line bg-bg px-4 py-3">
+    <div className="pb-10">
+      <header className="sticky top-0 z-10 border-b border-line bg-bg">
+       <div className="mx-auto flex max-w-[720px] items-center gap-3 px-4 py-3">
         <Mark className="size-7" />
         <div className="min-w-0 flex-1">
           <p className="text-[15px] font-semibold text-heading">Tables</p>
@@ -53,7 +54,9 @@ export default function Captain() {
           </select>
         )}
         <a href="/app?home=1" className="text-[13px] font-medium text-muted hover:text-heading">Exit</a>
+       </div>
       </header>
+      <div className="mx-auto max-w-[720px]">
       {data.areas.length > 0 && (
         <div className="flex gap-2 overflow-x-auto px-4 pt-3">
           {[{ id: "all", name: "All" }, ...data.areas].map((a) => (
@@ -87,6 +90,7 @@ export default function Captain() {
           })}
         </ul>
       )}
+      </div>
     </div>
   );
 }
@@ -158,8 +162,9 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
   }
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-[720px] flex-col">
+    <div className="flex min-h-screen flex-col bg-bg">
       <header className="sticky top-0 z-10 border-b border-line bg-bg">
+       <div className="mx-auto max-w-[720px]">
         <div className="flex items-center gap-2 px-3 py-2.5">
           <button type="button" onClick={onBack} aria-label="Back to tables" className="grid size-9 place-items-center rounded-md text-muted hover:bg-subtle"><IconArrowLeft /></button>
           <div className="min-w-0 flex-1">
@@ -184,9 +189,10 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
             ))}
           </div>
         )}
+       </div>
       </header>
 
-      <ul className="flex-1 divide-y divide-line bg-bg pb-28">
+      <ul className="mx-auto w-full max-w-[720px] flex-1 divide-y divide-line bg-bg pb-28">
         {items.map((i) => {
           const inTicket = lines.filter((l) => l.itemId === i.id).reduce((s, l) => s + l.quantity, 0);
           return (
@@ -205,11 +211,13 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
       </ul>
 
       {(lines.length > 0 || (order && order.items.length > 0)) && (
-        <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-[720px] border-t border-line bg-bg p-3 shadow-[0_-4px_16px_rgba(0,0,0,.06)]">
+        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-line bg-bg shadow-[0_-4px_16px_rgba(0,0,0,.06)]">
+         <div className="mx-auto max-w-[720px] p-3">
           <button type="button" onClick={() => setShowTicket(true)} className="mb-2 w-full text-left text-[13px] text-muted">
             {lines.length > 0 ? `${count} new item${count === 1 ? "" : "s"} · ${money(newTotal, cur)}` : "Nothing new yet"}{order ? ` · ${order.items.filter((x) => !x.voided).length} already ordered` : ""} <span className="text-brand">· View</span>
           </button>
           <Button variant="primary" size="lg" className="w-full" disabled={!lines.length} busy={busy} onClick={() => void send()}>{floor.kitchen ? "Send to kitchen" : "Save order"}</Button>
+         </div>
         </div>
       )}
 
