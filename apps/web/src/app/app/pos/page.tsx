@@ -10,6 +10,7 @@ import { useToast } from "@/components/toast";
 import { Badge, Button, Dialog, Field, Input, Segmented, Select, Skeleton } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/client";
 import { type Terminal, savedTill, saveTill } from "@/lib/till";
+import { printBill, printKot } from "@/lib/print";
 import { money } from "@/lib/format";
 import { type Category, type Group, type MenuItem, fromPrice, groupRule } from "@/lib/menu";
 import { type Bill, BillSummary, DiscountDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
@@ -466,7 +467,7 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
             <section key={kot?.id ?? "unsent"} className="border-b border-line px-4 py-3">
               <div className="mb-1.5 flex items-center justify-between text-[12px]">
                 <span className="font-medium text-muted">{kot ? `KOT ${kot.number} · ${KOT_STATUS[kot.status]}` : "Not sent yet (waiting for you to accept)"}</span>
-                {kot && <Link href={`/app/kots/${kot.id}/print`} target="_blank" className="flex items-center gap-1 text-muted hover:text-heading"><IconPrint />Print</Link>}
+                {kot && <button type="button" onClick={() => void printKot(kot.id).then((m) => toast(m))} className="flex items-center gap-1 text-muted hover:text-heading"><IconPrint />Print</button>}
               </div>
               <ul className="space-y-1.5">
                 {its.map((it) => (
@@ -570,7 +571,7 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
                 )}
               </div>
               <div className="flex gap-2">
-                <a href={`/app/orders/${o.id}/bill`} target="_blank" rel="noreferrer" className="flex-1"><Button className="w-full"><IconPrint />Print bill</Button></a>
+                <Button className="flex-1" onClick={() => void printBill(o.id).then((m) => toast(m))}><IconPrint />Print bill</Button>
                 {canDiscount && bill.paid === 0 && <Button className="flex-1" onClick={() => setDialog("discount")}>{bill.discountKind ? "Edit discount" : "Discount"}</Button>}
                 {canPay && bill.balance > 0 && (o.status === "placed" || o.status === "ready") && <Button className="flex-1" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment</Button>}
               </div>
@@ -580,7 +581,7 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
               <p className="text-center text-sm text-muted">This order is {o!.status === "cancelled" ? "cancelled" : "closed"}{bill.billNo ? ` · Bill ${bill.billNo}` : ""}.</p>
               {o!.status === "completed" && (
                 <div className="flex gap-2">
-                  <a href={`/app/orders/${o!.id}/bill`} target="_blank" rel="noreferrer" className="flex-1"><Button className="w-full"><IconPrint />Reprint bill</Button></a>
+                  <Button className="flex-1" onClick={() => void printBill(o!.id).then((m) => toast(m))}><IconPrint />Reprint bill</Button>
                   {canCash && bill.paid > 0 && <Button className="flex-1" onClick={() => setDialog("refund")}>Refund</Button>}
                 </div>
               )}

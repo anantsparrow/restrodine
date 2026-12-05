@@ -825,6 +825,7 @@ func (s *Server) addPayment(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.audit(r.Context(), &t.RestaurantID, &u.ID, clientIP(r), "order.payment", map[string]any{"orderId": id, "method": in.Method, "amount": in.Amount})
+	s.afterPayment(r.Context(), t.RestaurantID, branch, id, in.Method, bill)
 	s.notify(r.Context(), Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: id})
 	return ok(w, map[string]any{"bill": bill, "change": change})
 }
@@ -843,6 +844,7 @@ func (s *Server) markPaid(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.audit(r.Context(), &t.RestaurantID, &u.ID, clientIP(r), "order.paid", map[string]any{"orderId": id, "method": b.Method})
+	s.afterPayment(r.Context(), t.RestaurantID, branch, id, b.Method, bill)
 	s.notify(r.Context(), Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: id})
 	return ok(w, map[string]any{"ok": true, "bill": bill})
 }

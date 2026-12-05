@@ -19,6 +19,8 @@ type Config struct {
 	DomainTarget string
 	AppSecret    string
 	MediaDir     string
+	// AgentDir holds the print agent downloads (built into the Docker image).
+	AgentDir string
 
 	RedisURL string
 	// TurnstileSiteKey/Secret: Cloudflare Turnstile on sign-up, forgot password and online booking.
@@ -47,6 +49,7 @@ func Load() *Config {
 		DomainTarget:          get("CUSTOM_DOMAIN_TARGET", "domains.restrodine.net"),
 		AppSecret:             get("APP_SECRET", ""),
 		MediaDir:              get("MEDIA_DIR", "data/media"),
+		AgentDir:              get("AGENT_DIR", "bin/agents"),
 		RedisURL:              get("REDIS_URL", ""),
 		TurnstileSiteKey:      get("TURNSTILE_SITE_KEY", ""),
 		TurnstileSecret:       get("TURNSTILE_SECRET", ""),

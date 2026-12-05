@@ -7,6 +7,7 @@ import { IconGear, IconPlus, IconPrint } from "@/components/icons";
 import { useToast } from "@/components/toast";
 import { Badge, Banner, Button, Dialog, Field, Input, Select, Skeleton, Switch } from "@/components/ui";
 import { api, useApi, useFormError } from "@/lib/client";
+import { printBill } from "@/lib/print";
 import { fromMinor, money, toMinor } from "@/lib/format";
 import { DELIVERY_STATUS, type Order, minsSince, sinceLabel, useLive, useNow } from "@/lib/orders";
 
@@ -52,7 +53,7 @@ export default function DeliveriesPage() {
           <Link href={`/app/pos?order=${o.id}`} className="text-[15px] font-semibold text-heading hover:underline">#{o.number} · {o.customerName ?? "Guest"}</Link>
           <span className="flex shrink-0 items-center gap-1.5">
             <span className={`text-[12px] tabular-nums ${late ? "font-medium text-bad" : "text-muted"}`}>{sinceLabel(age)}</span>
-            <a href={`/app/orders/${o.id}/bill`} target="_blank" rel="noreferrer" className="rounded p-0.5 text-muted hover:bg-subtle hover:text-heading" aria-label="Print bill" title="Print bill"><IconPrint /></a>
+            <button type="button" onClick={() => void printBill(o.id).then((m) => toast(m))} className="rounded p-0.5 text-muted hover:bg-subtle hover:text-heading" aria-label="Print bill" title="Print bill"><IconPrint /></button>
           </span>
         </div>
         <p className="mt-0.5 text-[13px] text-muted tabular-nums">{fmtPhone(o.customerPhone)}</p>

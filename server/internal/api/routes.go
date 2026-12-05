@@ -129,6 +129,20 @@ func (s *Server) Routes() http.Handler {
 	tenant("GET /kitchen", "kitchen.view", "kitchen_display", s.kitchen)
 	tenant("POST /kots/{id}/status", "kitchen.view", "kot|kitchen_display", s.setKotStatus)
 	tenant("GET /kots/{id}", "kitchen.view|pos.use|orders.view", "kot", s.getKot)
+	tenant("POST /kots/{id}/print", "kitchen.view|pos.use|orders.view", "kot", s.printKot)
+	tenant("POST /orders/{id}/print", "payments.take|orders.view", "", s.printOrderBill)
+
+	// Printing: settings for agents and printers, and the agent's own long poll.
+	tenant("GET /printing", "settings.manage", "", s.getPrinting)
+	tenant("POST /print-agents", "settings.manage", "", s.createPrintAgent)
+	tenant("DELETE /print-agents/{id}", "settings.manage", "", s.deletePrintAgent)
+	tenant("POST /printers", "settings.manage", "", s.savePrinter)
+	tenant("PUT /printers/{id}", "settings.manage", "", s.savePrinter)
+	tenant("DELETE /printers/{id}", "settings.manage", "", s.deletePrinter)
+	tenant("POST /printers/{id}/test", "settings.manage", "", s.testPrinter)
+	h("GET /agent/jobs", s.requireAgent(s.agentJobs))
+	h("POST /agent/jobs/{id}", s.requireAgent(s.agentDone))
+	m.HandleFunc("GET /downloads/print-agent/{file}", s.downloadAgent)
 
 	// Phase 3: taxes, register, expenses
 	tenant("GET /billing-settings", "settings.manage", "", s.getBillingSettings)

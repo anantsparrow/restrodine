@@ -4,6 +4,7 @@ import { can, useMe } from "@/components/app-shell";
 import { useToast } from "@/components/toast";
 import { Badge, Button, Card, Dialog, Empty, Field, Input, Menu, PageHeader, Segmented, Select, Skeleton, Switch } from "@/components/ui";
 import { api, useApi } from "@/lib/client";
+import { printBill } from "@/lib/print";
 import { money } from "@/lib/format";
 import { METHOD } from "@/components/billing";
 import { type Order, chime, minsSince, sinceLabel, useLive, useNow } from "@/lib/orders";
@@ -158,12 +159,13 @@ export default function OrdersPage() {
 }
 
 function OrderCard({ o, now, busy, manage, takePay, pos, onNext, onCancel, onPaid }: { o: Order; now: number; busy: boolean; manage: boolean; takePay: boolean; pos: boolean; onNext: () => void; onCancel: () => void; onPaid: (method: string) => void }) {
+  const toast = useToast();
   const m = mins(now, o.createdAt);
   const late = o.status === "placed" ? m >= 3 : m >= 25;
   const next = NEXT[o.status];
   const waiting = o.awaitingPayment && o.paymentStatus !== "paid";
   const menu = [
-    ...(o.status !== "cancelled" ? [{ label: "Print bill", onSelect: () => window.open(`/app/orders/${o.id}/bill`, "_blank") }] : []),
+    ...(o.status !== "cancelled" ? [{ label: "Print bill", onSelect: () => void printBill(o.id).then((m) => toast(m)) }] : []),
     ...(takePay && o.paymentStatus !== "paid" && o.paymentStatus !== "partial" ? [
       { label: "Paid in cash", onSelect: () => onPaid("cash") },
       { label: "Paid by card", onSelect: () => onPaid("card") },
