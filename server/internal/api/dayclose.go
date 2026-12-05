@@ -30,7 +30,7 @@ func (s *Server) getDayClose(w http.ResponseWriter, r *http.Request) error {
 	}
 	since := dayStart(t.Timezone)
 	rows, err := s.DB.Query(ctx, `SELECT o.id, o.number, o.type, o.table_name, o.status, o.payment_status, o.total, o.created_at, o.bill_no,
-			EXISTS (SELECT 1 FROM kots k WHERE k.order_id=o.id)
+			(EXISTS (SELECT 1 FROM kots k WHERE k.order_id=o.id) OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id=o.id AND i.kot_id IS NOT NULL))
 		FROM orders o WHERE o.branch_id=$1 AND o.status NOT IN ('completed','cancelled') AND o.created_at < $2 ORDER BY o.created_at`, branch, since)
 	if err != nil {
 		return err
@@ -113,7 +113,7 @@ func (s *Server) postDayClose(w http.ResponseWriter, r *http.Request) error {
 	done.Close()
 	gone, err := tx.Query(ctx, `UPDATE orders o SET status='cancelled', cancel_reason='Left open, closed at end of day', updated_at=now()
 		WHERE o.branch_id=$1 AND o.id::text = ANY($2) AND o.created_at < $3 AND o.status NOT IN ('completed','cancelled') AND o.payment_status='unpaid' AND o.bill_no IS NULL
-		AND NOT EXISTS (SELECT 1 FROM kots k WHERE k.order_id=o.id) RETURNING o.id`, branch, b.Cancel, since)
+		AND NOT (EXISTS (SELECT 1 FROM kots k WHERE k.order_id=o.id) OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id=o.id AND i.kot_id IS NOT NULL)) RETURNING o.id`, branch, b.Cancel, since)
 	if err != nil {
 		return err
 	}

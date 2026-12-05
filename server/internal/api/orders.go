@@ -231,11 +231,19 @@ func (s *Server) setOrderStatus(w http.ResponseWriter, r *http.Request) error {
 	// Keep the kitchen tickets in step with what staff did on the order.
 	switch b.Status {
 	case "cancelled":
-		_, err = tx.Exec(ctx, `UPDATE kots SET status='cancelled' WHERE order_id::text=$1 AND status IN ('new','preparing','ready')`, id)
+		// A ticket also cooking for a split bill at the table keeps going.
+		_, err = tx.Exec(ctx, `UPDATE kots SET status='cancelled' WHERE (order_id::text=$1 OR id IN (SELECT kot_id FROM order_items WHERE order_id::text=$1)) AND status IN ('new','preparing','ready')
+			AND NOT EXISTS (SELECT 1 FROM order_items i JOIN orders o2 ON o2.id=i.order_id WHERE i.kot_id=kots.id AND i.voided_at IS NULL AND o2.status <> 'cancelled')`, id)
 	case "ready":
-		_, err = tx.Exec(ctx, `UPDATE kots SET status='ready', ready_at=now() WHERE order_id::text=$1 AND status IN ('new','preparing')`, id)
+		_, err = tx.Exec(ctx, `UPDATE kots SET status='ready', ready_at=now() WHERE (order_id::text=$1 OR id IN (SELECT kot_id FROM order_items WHERE order_id::text=$1)) AND status IN ('new','preparing')`, id)
+		if err == nil {
+			err = syncSharing(ctx, tx, id)
+		}
 	case "served", "completed":
-		_, err = tx.Exec(ctx, `UPDATE kots SET status='served', ready_at=coalesce(ready_at, now()) WHERE order_id::text=$1 AND status IN ('new','preparing','ready')`, id)
+		_, err = tx.Exec(ctx, `UPDATE kots SET status='served', ready_at=coalesce(ready_at, now()) WHERE (order_id::text=$1 OR id IN (SELECT kot_id FROM order_items WHERE order_id::text=$1)) AND status IN ('new','preparing','ready')`, id)
+		if err == nil {
+			err = syncSharing(ctx, tx, id)
+		}
 		if err == nil && b.Status == "served" {
 			_, err = closeIfSettled(ctx, tx, id)
 		}
@@ -309,7 +317,7 @@ var errNeedsManager = Err(403, "needs_manager", "Ask a manager. Once the kitchen
 // orderCommitted is true once the kitchen has a ticket for the order or its bill has a number.
 func orderCommitted(ctx context.Context, q dbtx, orderID string) (bool, error) {
 	var c bool
-	err := q.QueryRow(ctx, `SELECT o.bill_no IS NOT NULL OR EXISTS (SELECT 1 FROM kots k WHERE k.order_id=o.id) FROM orders o WHERE o.id::text=$1`, orderID).Scan(&c)
+	err := q.QueryRow(ctx, `SELECT o.bill_no IS NOT NULL OR EXISTS (SELECT 1 FROM kots k WHERE k.order_id=o.id) OR EXISTS (SELECT 1 FROM order_items i WHERE i.order_id=o.id AND i.kot_id IS NOT NULL) FROM orders o WHERE o.id::text=$1`, orderID).Scan(&c)
 	return c, err
 }
 

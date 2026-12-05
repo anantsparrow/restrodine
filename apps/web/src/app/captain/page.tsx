@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from "react";
 import { IconArrowLeft, IconPrint, IconSearch } from "@/components/icons";
 import { Mark } from "@/components/logo";
 import { OptionsDialog, type PickedLine } from "@/components/options-dialog";
+import { MoveDialog } from "@/components/table-moves";
 import { useToast } from "@/components/toast";
 import { Badge, Button, Empty, Select, Skeleton } from "@/components/ui";
 import { api, type ApiError, useApi } from "@/lib/client";
@@ -105,6 +106,7 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
   const [q, setQ] = useState("");
   const [picking, setPicking] = useState<MenuItem | null>(null);
   const [showTicket, setShowTicket] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [busy, setBusy] = useState(false);
   // Guests at the table: picked before the first order, changed later on the open order.
   const [covers, setCovers] = useState<number | null>(null);
@@ -163,6 +165,8 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
 
   return (
     <div className="flex min-h-screen flex-col bg-bg">
+      {/* After a move or merge the party is somewhere else: back to the floor, which shows where. */}
+      {moving && order && <MoveDialog order={order} tables={floor.tables} areas={floor.areas} open={floor.open} currency={floor.currency} onClose={() => setMoving(false)} onDone={(_, msg) => { setMoving(false); toast(msg); onBack(); }} />}
       <header className="sticky top-0 z-10 border-b border-line bg-bg">
        <div className="mx-auto max-w-[720px]">
         <div className="flex items-center gap-2 px-3 py-2.5">
@@ -176,6 +180,7 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
             <span className="min-w-12 text-center text-[13px] text-heading tabular-nums">{shownCovers ?? "–"} <span className="text-muted">guest{shownCovers === 1 ? "" : "s"}</span></span>
             <button type="button" className="grid size-9 place-items-center text-lg text-muted" aria-label="One guest more" onClick={() => void changeCovers((shownCovers ?? 0) + 1)}>+</button>
           </div>
+          {order && order.status !== "placed" && <Button size="sm" onClick={() => setMoving(true)} title="Move to another table, or merge with one">Move</Button>}
           {order && <Button size="sm" onClick={() => void printBill(order.id).then((m) => toast(m))}><IconPrint />Bill</Button>}
         </div>
         <label className="mx-3 mb-2.5 flex h-10 items-center gap-2 rounded-md bg-subtle px-3 text-muted focus-within:ring-2 focus-within:ring-brand">

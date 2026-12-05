@@ -17,6 +17,7 @@ import { type OfflineBilling, offlineBill } from "@/lib/bill-math";
 import { cachedPos, cachePos, discardOffline, newRef, nextLocalNo, type OfflineOrder, printOfflineReceipt, readOutbox, saveOffline, useOffline } from "@/lib/offline";
 import { money } from "@/lib/format";
 import { type Category, type Group, type MenuItem, fromPrice, groupRule } from "@/lib/menu";
+import { MoveDialog, SplitDialog } from "@/components/table-moves";
 import { type Bill, BillSummary, CompDialog, CouponDialog, CoversDialog, DiscountDialog, GstinDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
 import { DELIVERY_STATUS, KOT_STATUS, type Kot, type Order, ORDER_STATUS, minsSince, sentSound, sinceLabel, useLive, useNow } from "@/lib/orders";
 
@@ -194,7 +195,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
   const toast = useToast();
   const now = useNow();
   const [order, setOrder] = useState<{ order: Order; kots: Kot[]; bill: Bill } | null>(null);
-  const [dialog, setDialog] = useState<null | "pay" | "discount" | "refund" | "gstin" | "coupon" | "comp" | "covers">(null);
+  const [dialog, setDialog] = useState<null | "pay" | "discount" | "refund" | "gstin" | "coupon" | "comp" | "covers" | "move" | "split">(null);
   const [voidPay, setVoidPay] = useState<Payment | null>(null);
   const [change, setChange] = useState(0);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -633,6 +634,8 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
                 {canDiscount && bill.paid === 0 && (!bill.billNo || canCancel) && <Button className="flex-1" onClick={() => setDialog("discount")}>{bill.discountKind ? "Edit discount" : "Discount"}</Button>}
                 {canPay && bill.balance > 0 && (o.status === "placed" || o.status === "ready") && <Button className="flex-1" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment</Button>}
                 <Menu label="More bill actions" items={[
+                  ...(o.type === "dine_in" && o.status !== "placed" && !o.awaitingPayment ? [{ label: "Move or merge table", onSelect: () => setDialog("move") }] : []),
+                  ...(o.status !== "placed" && !o.awaitingPayment && !bill.complimentary && o.items.filter((i) => !i.voided).reduce((n, i) => n + i.quantity, 0) > 1 ? [{ label: "Split the bill", onSelect: () => setDialog("split") }] : []),
                   ...(o.type === "dine_in" ? [{ label: bill.covers ? `Guests: ${bill.covers}` : "Number of guests", onSelect: () => setDialog("covers") }] : []),
                   ...(canPay && bill.paid === 0 && !bill.complimentary && (!bill.billNo || canCancel) ? [{ label: bill.coupon ? `Coupon ${bill.coupon}` : "Apply a coupon", onSelect: () => setDialog("coupon") }] : []),
                   ...(india && canPay && (!bill.billNo || canCancel) ? [{ label: bill.customerGstin ? "Business GSTIN added" : "Business GSTIN", onSelect: () => setDialog("gstin") }] : []),
@@ -660,6 +663,10 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
       {dialog === "discount" && o && bill && <DiscountDialog orderId={o.id} bill={bill} currency={cur} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Discount updated"); }} />}
       {dialog === "gstin" && o && bill && <GstinDialog orderId={o.id} bill={bill} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast(b.customerGstin ? "GSTIN added to the bill" : "GSTIN removed"); }} />}
       {dialog === "coupon" && o && bill && <CouponDialog orderId={o.id} bill={bill} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast(b.coupon ? `Coupon ${b.coupon} applied` : "Coupon removed"); }} />}
+      {dialog === "move" && o && <MoveDialog order={o} tables={data.tables} areas={data.areas} open={data.open} currency={cur} onClose={() => setDialog(null)}
+        onDone={(id, msg) => { setDialog(null); toast(msg); resetLines(); void reloadFloor(); if (id !== o.id) setTarget({ kind: "order", id }); else void load(); }} />}
+      {dialog === "split" && o && <SplitDialog order={o} currency={cur} onClose={() => setDialog(null)}
+        onDone={(id, n) => { setDialog(null); toast(`Split into #${n}. Each bill is paid on its own.`); void reloadFloor(); void load(); setTarget({ kind: "order", id }); }} />}
       {dialog === "comp" && o && bill && <CompDialog orderId={o.id} bill={bill} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast(b.complimentary ? "On the house" : "Charged again"); }} />}
       {dialog === "covers" && o && bill && <CoversDialog orderId={o.id} covers={bill.covers ?? null} onClose={() => setDialog(null)} onDone={(n) => { setDialog(null); billChanged({ ...bill, covers: n }); toast(n ? `${n} guest${n === 1 ? "" : "s"}` : "Guests cleared"); }} />}
       {dialog === "refund" && o && bill && <RefundDialog orderId={o.id} bill={bill} currency={cur} terminalId={till} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Refund recorded"); }} />}

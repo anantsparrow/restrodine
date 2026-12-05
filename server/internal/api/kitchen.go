@@ -262,7 +262,8 @@ func syncOrder(ctx context.Context, q dbtx, orderID string) error {
 	if err := q.QueryRow(ctx, `SELECT o.status,
 			count(*) FILTER (WHERE k.status='new'), count(*) FILTER (WHERE k.status='preparing'),
 			count(*) FILTER (WHERE k.status='ready'), count(*) FILTER (WHERE k.status='served')
-		FROM orders o LEFT JOIN kots k ON k.order_id=o.id WHERE o.id::text=$1 GROUP BY o.status`, orderID).Scan(&status, &newN, &prepN, &readyN, &servedN); err != nil {
+		FROM orders o LEFT JOIN kots k ON k.order_id=o.id OR k.id IN (SELECT i.kot_id FROM order_items i WHERE i.order_id=o.id)
+		WHERE o.id::text=$1 GROUP BY o.status`, orderID).Scan(&status, &newN, &prepN, &readyN, &servedN); err != nil {
 		return err
 	}
 	if status != "accepted" && status != "preparing" && status != "ready" && status != "served" {
@@ -706,7 +707,8 @@ func (s *Server) getOrder(w http.ResponseWriter, r *http.Request) error {
 	if o.Items, err = s.orderItems(ctx, id, true); err != nil {
 		return err
 	}
-	kots, err := s.kotsFor(ctx, `k.order_id::text=$1`, id)
+	// Tickets created on this order, and tickets holding its dishes after a split.
+	kots, err := s.kotsFor(ctx, `(k.order_id::text=$1 OR k.id IN (SELECT i.kot_id FROM order_items i WHERE i.order_id::text=$1))`, id)
 	if err != nil {
 		return err
 	}
@@ -762,7 +764,9 @@ func (s *Server) kotsFor(ctx context.Context, where string, args ...any) ([]*kot
 	if len(ids) == 0 {
 		return list, nil
 	}
-	items, err := s.queryItems(ctx, `kot_id::text = ANY($1)`, true, ids)
+	// A ticket shared with a split bill drops the dishes of a bill that was cancelled since.
+	items, err := s.queryItems(ctx, `kot_id::text = ANY($1) AND (NOT EXISTS (SELECT 1 FROM orders xo WHERE xo.id=order_items.order_id AND xo.status='cancelled')
+		OR NOT EXISTS (SELECT 1 FROM order_items y JOIN orders yo ON yo.id=y.order_id WHERE y.kot_id=order_items.kot_id AND yo.status <> 'cancelled'))`, true, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -849,10 +853,23 @@ func (s *Server) setKotStatus(w http.ResponseWriter, r *http.Request) error {
 	if err := syncOrder(ctx, tx, orderID); err != nil {
 		return err
 	}
+	// A split bill with dishes on this ticket moves along with it.
+	others, err := sharedTicketOrders(ctx, tx, orderID)
+	if err != nil {
+		return err
+	}
+	for _, id := range others {
+		if err := syncOrder(ctx, tx, id); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	s.notify(ctx, Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: orderID})
+	for _, id := range others {
+		s.notify(ctx, Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: id})
+	}
 	return ok(w, map[string]any{"ok": true})
 }
 

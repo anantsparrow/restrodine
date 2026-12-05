@@ -292,7 +292,7 @@ func (s *Server) reportSummary(w http.ResponseWriter, r *http.Request) error {
 	}
 	var cancN int
 	var cancV int64
-	if err := s.DB.QueryRow(ctx, `SELECT count(*), coalesce(sum(o.total),0) FROM orders o WHERE o.status='cancelled' AND o.updated_at >= $2 AND o.updated_at < $3 AND o.restaurant_id=$1 AND ($4::uuid[] IS NULL OR o.branch_id = ANY($4))`, args...).Scan(&cancN, &cancV); err != nil {
+	if err := s.DB.QueryRow(ctx, `SELECT count(*), coalesce(sum(o.total),0) FROM orders o WHERE o.status='cancelled' AND o.merged_into IS NULL AND o.updated_at >= $2 AND o.updated_at < $3 AND o.restaurant_id=$1 AND ($4::uuid[] IS NULL OR o.branch_id = ANY($4))`, args...).Scan(&cancN, &cancV); err != nil {
 		return err
 	}
 	out["voids"] = map[string]any{"count": voidN, "amount": voidV}
