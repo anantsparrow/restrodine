@@ -19,6 +19,9 @@ export default function JoinQueue() {
   useEffect(() => {
     const saved = localStorage.getItem(`rd_wait:${slug}`);
     if (saved) { router.replace(`/r/${slug}/wait/${saved}`); return; }
+    // A chain's waitlist link for one branch carries ?b=<branch id>.
+    const b = new URLSearchParams(window.location.search).get("b");
+    if (b) setF((x) => ({ ...x, branchId: b }));
     api<Info>(`/public/r/${slug}/waitlist`).then(setInfo).catch((e) => setError((e as Error).message));
   }, [slug, router]);
   if (error) return <Notice title="We couldn't open the queue" text={error} />;

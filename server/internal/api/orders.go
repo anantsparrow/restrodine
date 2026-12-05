@@ -234,6 +234,9 @@ func (s *Server) setOrderStatus(w http.ResponseWriter, r *http.Request) error {
 		_, err = tx.Exec(ctx, `UPDATE kots SET status='ready', ready_at=now() WHERE order_id::text=$1 AND status IN ('new','preparing')`, id)
 	case "served", "completed":
 		_, err = tx.Exec(ctx, `UPDATE kots SET status='served', ready_at=coalesce(ready_at, now()) WHERE order_id::text=$1 AND status IN ('new','preparing','ready')`, id)
+		if err == nil && b.Status == "served" {
+			_, err = closeIfSettled(ctx, tx, id)
+		}
 	}
 	if err != nil {
 		return err

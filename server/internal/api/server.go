@@ -226,6 +226,19 @@ func newLimiter() *limiter {
 	return l
 }
 
+// guestLimit caps what guests do on public pages. Guests on a restaurant's Wi-Fi, and phones on Indian mobile networks,
+// share one public address, so the cap is per restaurant (or order) and address and set for a full dining room on a
+// busy night. A higher cap per address across every restaurant still stops one machine hammering the site.
+func (s *Server) guestLimit(r *http.Request, action, scope string, perScope, perAddress int, period time.Duration) error {
+	ip := clientIP(r)
+	okScope := s.allow("g:"+action+":"+scope+":"+ip, perScope, period)
+	okAddr := s.allow("g:"+action+":"+ip, perAddress, period)
+	if !okScope || !okAddr {
+		return Err(429, "busy", "Too many requests from this network just now. Wait a minute and try again, or ask the staff.")
+	}
+	return nil
+}
+
 // allow counts one attempt for key and reports whether it is within max per period.
 func (l *limiter) allow(key string, max int, period time.Duration) bool {
 	l.mu.Lock()

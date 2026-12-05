@@ -11,6 +11,12 @@ interface Info {
   minParty: number; maxParty: number; daysAhead: number; note: string; today: string; durationMinutes: number; slots?: string[];
 }
 
+/** A chain's booking link for one branch carries ?b=<branch id>; keep it on every call. */
+function withBranch(url: string) {
+  const b = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("b");
+  return b ? `${url}${url.includes("?") ? "&" : "?"}b=${encodeURIComponent(b)}` : url;
+}
+
 const addDays = (d: string, n: number) => { const x = new Date(`${d}T12:00:00`); x.setDate(x.getDate() + n); return x.toLocaleDateString("en-CA"); };
 
 export default function BookPage() {
@@ -27,7 +33,7 @@ export default function BookPage() {
   const [err, setErr] = useState<{ field?: string; message: string } | null>(null);
 
   useEffect(() => {
-    api<Info>(`/public/r/${slug}/book`).then((i) => { setInfo(i); setDay(i.today); setParty(Math.max(2, i.minParty)); }, (e) => setError((e as ApiError).message));
+    api<Info>(withBranch(`/public/r/${slug}/book`)).then((i) => { setInfo(i); setDay(i.today); setParty(Math.max(2, i.minParty)); }, (e) => setError((e as ApiError).message));
     setF((x) => ({ ...x, name: localStorage.getItem("rd_guest_name") ?? "", phone: localStorage.getItem("rd_guest_phone") ?? "" }));
   }, [slug]);
   useEffect(() => {
@@ -35,7 +41,7 @@ export default function BookPage() {
     let live = true;
     setSlots(null);
     setTime("");
-    api<Info>(`/public/r/${slug}/book?date=${day}&party=${party}`).then((i) => live && setSlots(i.slots ?? []), () => live && setSlots([]));
+    api<Info>(withBranch(`/public/r/${slug}/book?date=${day}&party=${party}`)).then((i) => live && setSlots(i.slots ?? []), () => live && setSlots([]));
     return () => { live = false; };
   }, [slug, day, party, info]);
 
@@ -51,7 +57,7 @@ export default function BookPage() {
     try {
       localStorage.setItem("rd_guest_name", f.name);
       localStorage.setItem("rd_guest_phone", f.phone);
-      const r = await api<{ token: string }>(`/public/r/${slug}/book`, { method: "POST", body: { ...f, partySize: party, date: day, time } });
+      const r = await api<{ token: string }>(withBranch(`/public/r/${slug}/book`), { method: "POST", body: { ...f, partySize: party, date: day, time } });
       router.push(`/r/${slug}/booking/${r.token}`);
     } catch (e) {
       const ae = e as ApiError;

@@ -88,11 +88,13 @@ func (s *Server) guestBillExtras(ctx context.Context, o *guestOrder, status, pay
 }
 
 // closeIfSettled closes a table order once it is paid in full and the food is out, so the table frees up
-// without anyone at the counter. Only when the restaurant turned it on.
+// without anyone at the counter: always when the guest paid it all online (nobody at the counter will close it),
+// and for any payment when the restaurant turned auto-close on.
 func closeIfSettled(ctx context.Context, q dbtx, orderID string) (bool, error) {
 	tag, err := q.Exec(ctx, `UPDATE orders o SET status='completed', completed_at=now(), updated_at=now()
-		FROM billing_settings bs WHERE bs.restaurant_id=o.restaurant_id AND bs.auto_close AND o.id::text=$1
-		AND o.payment_status='paid' AND o.status IN ('ready','served')`, orderID)
+		FROM billing_settings bs WHERE bs.restaurant_id=o.restaurant_id AND o.id::text=$1
+		AND o.payment_status='paid' AND o.status IN ('ready','served')
+		AND (bs.auto_close OR NOT EXISTS (SELECT 1 FROM order_payments p WHERE p.order_id=o.id AND p.voided_at IS NULL AND p.method <> 'online'))`, orderID)
 	if err != nil || tag.RowsAffected() == 0 {
 		return false, err
 	}
@@ -104,7 +106,7 @@ func closeIfSettled(ctx context.Context, q dbtx, orderID string) (bool, error) {
 
 func (s *Server) guestFeedback(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	if err := s.rateLimit("gfb:"+clientIP(r), 10, 10*time.Minute); err != nil {
+	if err := s.guestLimit(r, "feedback", r.PathValue("token"), 6, 300, 10*time.Minute); err != nil {
 		return err
 	}
 	o, err := s.findGuestOrder(ctx, r.PathValue("token"))
@@ -540,7 +542,7 @@ func (s *Server) publicJoinInfo(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) publicJoin(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	if err := s.rateLimit("wjoin:"+clientIP(r), 6, 30*time.Minute); err != nil {
+	if err := s.guestLimit(r, "waitlist", r.PathValue("slug"), 120, 300, 30*time.Minute); err != nil {
 		return err
 	}
 	g, err := s.findPlace(ctx, r.PathValue("slug"), "")

@@ -1,4 +1,4 @@
-export interface Feature { key: string; label: string; group: string; phase: number }
+export interface Feature { key: string; label: string; group: string; phase: number; soon?: boolean }
 export interface LimitDef { key: string; label: string }
 export interface Permission { key: string; label: string; group: string }
 

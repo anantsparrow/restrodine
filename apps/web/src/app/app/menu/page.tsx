@@ -274,6 +274,8 @@ function CategoryDialog({ cat, onClose, onSaved }: { cat: Partial<Category>; onC
 
 interface VariantRow { id?: string; name: string; price: string }
 
+interface BranchRow { branchId: string; name: string; hidden: boolean; soldOut: boolean; price: number | null; variantPrices: Record<string, number> }
+
 function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partial<MenuItem>; data: MenuData; onClose: () => void; onSaved: () => void; onNewGroup: () => void }) {
   const cur = data.currency;
   const [categoryId, setCategoryId] = useState(item.categoryId ?? data.categories[0]?.id ?? "");
@@ -289,6 +291,10 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
   const [code, setCode] = useState(item.code ?? "");
   const [active, setActive] = useState(item.isActive ?? true);
   const { me } = useMe();
+  // Per branch: a dish one outlet doesn't serve, has run out of, or sells at its own price.
+  const { data: branchData } = useApi<{ branches: BranchRow[] }>(item.id ? `/menu/items/${item.id}/branches` : null);
+  const [branchRows, setBranchRows] = useState<(BranchRow & { priceText: string })[] | null>(null);
+  const rows = branchRows ?? branchData?.branches.map((b) => ({ ...b, priceText: b.price == null ? "" : fromMinor(b.price, cur) })) ?? [];
   const canPair = (me?.restaurant?.plan.features ?? []).includes("upsell");
   const { data: pairData } = useApi<{ picks: Record<string, string[]>; suggested: Record<string, string[]> }>(canPair ? "/menu/pairings" : null);
   const [pairs, setPairs] = useState<string[] | null>(null);
@@ -328,6 +334,15 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
       const res = await api<{ id?: string }>(item.id ? `/menu/items/${item.id}` : "/menu/items", { method: item.id ? "PUT" : "POST", body });
       const id = item.id ?? res.id;
       if (pairs !== null && id) await api(`/menu/items/${id}/pairings`, { method: "PUT", body: { pairIds: pairs } });
+      if (branchRows && id) {
+        const list = [];
+        for (const [i, b] of branchRows.entries()) {
+          const bp = b.priceText.trim() === "" || hasVariants ? null : toMinor(b.priceText, cur);
+          if (bp !== null && Number.isNaN(bp)) { setBusy(false); return err.set(new ApiError(400, "invalid_input", `Enter a price for ${b.name}, or leave it empty for the menu price.`, `branches.${i}.price`)); }
+          list.push({ branchId: b.branchId, hidden: b.hidden, soldOut: b.soldOut, price: bp, variantPrices: hasVariants ? b.variantPrices : {} });
+        }
+        await api(`/menu/items/${id}/branches`, { method: "PUT", body: { branches: list } });
+      }
       toast(item.id ? `${name.trim()} saved` : `${name.trim()} added`);
       onSaved();
     } catch (e) {
@@ -452,6 +467,31 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
             })}
           </div>
         </fieldset>
+
+        {rows.length > 1 && (
+          <fieldset>
+            <legend className="mb-1 text-sm font-medium text-heading">Branches</legend>
+            <p className="mb-2 text-[13px] text-muted">Where this dish is served, and a different price for a branch. Leave the price empty to use {hasVariants ? "the size prices" : "the menu price"}.</p>
+            <div className="overflow-hidden rounded-md ring-1 ring-line">
+              <table className="w-full text-sm">
+                <thead className="bg-subtle text-left text-[12px] text-muted"><tr><th className="px-3 py-2 font-medium">Branch</th><th className="py-2 font-medium">Serves it</th><th className="py-2 font-medium">Sold out</th>{!hasVariants && <th className="py-2 pr-3 font-medium">Price</th>}</tr></thead>
+                <tbody className="divide-y divide-line">
+                  {rows.map((b, i) => {
+                    const set = (patch: Partial<BranchRow & { priceText: string }>) => setBranchRows(rows.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+                    return (
+                      <tr key={b.branchId}>
+                        <td className="px-3 py-2 text-heading">{b.name}</td>
+                        <td className="py-2"><Switch label={`Served at ${b.name}`} checked={!b.hidden} onChange={(v) => set({ hidden: !v })} /></td>
+                        <td className="py-2"><Switch label={`Sold out at ${b.name}`} checked={b.soldOut} disabled={b.hidden} onChange={(v) => set({ soldOut: v })} /></td>
+                        {!hasVariants && <td className="py-1.5 pr-3"><Input aria-label={`Price at ${b.name}`} inputMode="decimal" value={b.priceText} disabled={b.hidden} placeholder={price || "Menu price"} onChange={(e) => set({ priceText: e.target.value })} className="w-28" invalid={!!err.field(`branches.${i}.price`)} /></td>}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </fieldset>
+        )}
 
         <label className="flex items-center justify-between gap-4 rounded-md bg-subtle px-3 py-2.5">
           <span><span className="block text-sm font-medium text-heading">Show to guests</span><span className="text-[13px] text-muted">Turn off to keep it for later without deleting it.</span></span>

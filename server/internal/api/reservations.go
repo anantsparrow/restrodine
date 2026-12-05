@@ -496,7 +496,7 @@ type bookingPlace struct {
 	Status                                             string
 }
 
-func (s *Server) findBookingPlace(ctx context.Context, slug string) (*bookingPlace, error) {
+func (s *Server) findBookingPlace(ctx context.Context, slug string, branch ...string) (*bookingPlace, error) {
 	p := &bookingPlace{}
 	err := s.DB.QueryRow(ctx, `SELECT re.id, re.name, re.slug, re.timezone, re.status, p.features, (SELECT id FROM branches WHERE restaurant_id=re.id ORDER BY is_default DESC, name LIMIT 1),
 			coalesce(os.accent, '#0e7470'), os.logo
@@ -507,6 +507,14 @@ func (s *Server) findBookingPlace(ctx context.Context, slug string) (*bookingPla
 	}
 	if err != nil {
 		return nil, err
+	}
+	if len(branch) > 0 && branch[0] != "" {
+		// A booking link for one branch carries ?b=<branch id>.
+		var id string
+		if err := s.DB.QueryRow(ctx, `SELECT id FROM branches WHERE id::text=$1 AND restaurant_id=$2`, branch[0], p.RestaurantID).Scan(&id); err != nil {
+			return nil, notFound("This branch")
+		}
+		p.Branch = id
 	}
 	if p.Settings, err = loadResSettings(ctx, s.DB, p.RestaurantID); err != nil {
 		return nil, err
@@ -519,7 +527,7 @@ func (s *Server) findBookingPlace(ctx context.Context, slug string) (*bookingPla
 
 func (s *Server) publicBooking(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	p, err := s.findBookingPlace(ctx, r.PathValue("slug"))
+	p, err := s.findBookingPlace(ctx, r.PathValue("slug"), r.URL.Query().Get("b"))
 	if err != nil {
 		return err
 	}
@@ -543,10 +551,10 @@ func (s *Server) publicBooking(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	if err := s.rateLimit("book:"+clientIP(r), 6, 30*time.Minute); err != nil {
+	if err := s.guestLimit(r, "book", r.PathValue("slug"), 60, 200, 30*time.Minute); err != nil {
 		return err
 	}
-	p, err := s.findBookingPlace(ctx, r.PathValue("slug"))
+	p, err := s.findBookingPlace(ctx, r.PathValue("slug"), r.URL.Query().Get("b"))
 	if err != nil {
 		return err
 	}

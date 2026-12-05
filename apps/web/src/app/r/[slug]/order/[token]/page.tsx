@@ -179,7 +179,7 @@ function OrderStatus() {
           ) : o.paymentStatus === "pending" && !simulate ? (
             <p className="text-sm text-muted">Waiting for your payment to finish. If you closed the payment page, pay again below.</p>
           ) : !cancelled ? (
-            <p className="text-sm text-muted">{isDelivery ? (o.canPay ? "Pay now, or pay the driver when your order arrives." : "Pay the driver when your order arrives.") : o.canPay ? "Pay now, or pay at your table or the counter." : "Pay at your table or the counter."}</p>
+            <p className="text-sm text-muted">{isDelivery ? (o.canPay ? "Pay now, or pay the driver when your order arrives." : "Pay the driver when your order arrives.") : o.table ? (o.canPay ? "Pay now, or pay at your table or the counter." : "Pay at your table or the counter.") : o.canPay ? "Pay now, or pay at the counter when you collect." : "Pay at the counter when you collect."}</p>
           ) : null}
           {o.canPay && !simulate && o.paymentStatus !== "paid" && (
             <AccentButton accent={accent} ink={ink} className="mt-3 w-full" disabled={busy} onClick={() => void pay()}>{busy ? "Opening payment…" : `Pay ${money(o.due, o.currency)} now`}</AccentButton>

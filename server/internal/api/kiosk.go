@@ -71,7 +71,7 @@ func (s *Server) kioskMenu(w http.ResponseWriter, r *http.Request) error {
 	var shown []*categoryOut
 	var groups any = []any{}
 	if open {
-		cats, gr, err := s.loadMenu(ctx, g.RestaurantID, true)
+		cats, gr, err := s.branchMenu(ctx, g.RestaurantID, g.BranchID)
 		if err != nil {
 			return err
 		}

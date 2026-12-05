@@ -9,6 +9,8 @@ export interface GuestMenu {
   ordering: { open: boolean; reason: string; payMode: "later" | "now" | "either"; askName: boolean; askPhone: boolean; waiter: boolean; takeaway?: boolean;
     delivery: null | { fee: number; freeAbove: number | null; minOrder: number; areaNote: string; etaMinutes: number } };
   booking?: boolean;
+  branch?: { id: string; name: string };
+  branches?: { id: string; name: string }[] | null;
   pairings?: Record<string, string[]>;
   categories: Category[];
   groups: Group[];

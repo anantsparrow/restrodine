@@ -18,6 +18,17 @@ export default function BranchesPage() {
   const manage = can(me, "branches.manage");
   const full = data?.limit != null && data.branches.length >= data.limit;
 
+  // A link for one branch: guests order, book or join the waitlist at that outlet, not the main one.
+  async function copyLink(b: Branch, page: "" | "/book" | "/wait") {
+    const url = `${window.location.origin}/r/${me?.restaurant?.slug}${page}?b=${b.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast(`Link for ${b.name} copied`);
+    } catch {
+      window.prompt("Copy this link", url);
+    }
+  }
+
   async function remove(b: Branch) {
     if (!window.confirm(`Delete the ${b.name} branch? Staff limited to it will get access to every branch instead.`)) return;
     try {
@@ -53,7 +64,15 @@ export default function BranchesPage() {
                   <td className="text-muted">{b.phone ?? "—"}</td>
                   <td className="text-muted">{date(b.createdAt)}</td>
                   <td className="r">
-                    {manage && <Menu items={[{ label: "Edit", onSelect: () => setEditing(b) }, ...(b.isDefault ? [] : [{ label: "Delete", danger: true, onSelect: () => void remove(b) }])]} />}
+                    {manage && <Menu items={[
+                      { label: "Edit", onSelect: () => setEditing(b) },
+                      ...(data && data.branches.length > 1 ? [
+                        { label: "Copy order link", onSelect: () => void copyLink(b, "") },
+                        { label: "Copy booking link", onSelect: () => void copyLink(b, "/book") },
+                        { label: "Copy waitlist link", onSelect: () => void copyLink(b, "/wait") },
+                      ] : []),
+                      ...(b.isDefault ? [] : [{ label: "Delete", danger: true, onSelect: () => void remove(b) }]),
+                    ]} />}
                   </td>
                 </tr>
               ))}

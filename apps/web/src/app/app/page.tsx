@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { can, useMe } from "@/components/app-shell";
+import { can, has, useMe } from "@/components/app-shell";
+import type { Me } from "@/lib/types";
 import { IconArrowRight, IconCheck } from "@/components/icons";
 import { Badge, Card, Delta, Empty, PageHeader, Skeleton } from "@/components/ui";
 import { useApi } from "@/lib/client";
@@ -75,6 +76,8 @@ export default function Home() {
 
   const r = me.restaurant;
   const first = me.user.name.split(" ")[0];
+  // Staff get their own tools here. Setup, the plan and the business's numbers are the owner's and managers'.
+  if (!can(me, "settings.manage")) return <StaffHome me={me} first={first} />;
   const steps = data?.checklist.filter((c) => c.key !== "plan" || can(me, "billing.manage")) ?? [];
   const left = steps.filter((s) => !s.done).length;
   const trialDays = r.status === "trialing" ? daysUntil(r.trialEndsAt) : null;
@@ -134,6 +137,38 @@ export default function Home() {
           </Card>
         </div>
       </div>
+    </div>
+  );
+}
+
+function StaffHome({ me, first }: { me: Me; first: string }) {
+  const tools = [
+    { href: "/app/pos", title: "POS", text: "Take orders and payments at the counter.", show: can(me, "pos.use") && has(me, "pos") },
+    { href: "/captain", title: "Captain app", text: "Take orders at the table on your phone.", show: (can(me, "orders.manage") || can(me, "pos.use")) && has(me, "pos") && has(me, "tables") },
+    { href: "/app/orders", title: "Orders", text: "Every order, live, from the counter, tables and phones.", show: can(me, "orders.view") },
+    { href: "/app/kitchen", title: "Kitchen", text: "Tickets to cook, and marking dishes ready.", show: can(me, "kitchen.view") && has(me, "kitchen_display") },
+    { href: "/app/reservations", title: "Reservations", text: "Today's bookings and the waitlist.", show: can(me, "reservations.manage") && has(me, "reservations") },
+    { href: "/app/deliveries", title: "Deliveries", text: "Orders to dispatch and drivers.", show: can(me, "delivery.manage") && has(me, "delivery") },
+    { href: "/app/register", title: "Register", text: "Open and close the cash drawer.", show: can(me, "cash.manage") && has(me, "cash_register") },
+    { href: "/app/menu", title: "Menu", text: "See dishes and mark them sold out.", show: can(me, "menu.view") && has(me, "menu") },
+  ].filter((t) => t.show);
+  return (
+    <div>
+      <PageHeader title={`${greeting()}, ${first}`} description={`${me.restaurant!.name} · ${me.role?.name}`} />
+      {tools.length === 0 ? (
+        <Empty title="Nothing to do here yet">Your manager hasn't given your role any tools. Ask them to check Roles.</Empty>
+      ) : (
+        <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {tools.map((t) => (
+            <li key={t.href}>
+              <Link href={t.href} className="flex h-full items-start justify-between gap-3 rounded-[10px] bg-bg p-5 shadow-card ring-1 ring-line hover:ring-line-strong">
+                <span><span className="block text-base font-semibold text-heading">{t.title}</span><span className="mt-1 block text-[13px] text-muted">{t.text}</span></span>
+                <IconArrowRight className="mt-1 shrink-0 text-faint" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

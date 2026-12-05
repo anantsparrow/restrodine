@@ -18,12 +18,15 @@ function GuestMenuPage() {
   const { slug } = useParams<{ slug: string }>();
   const params = useSearchParams();
   const table = params.get("t") ?? "";
+  // A chain's takeaway link for one branch: ?b=<branch id>. A table's QR already knows its branch.
+  const branch = table ? "" : params.get("b") ?? "";
+  const bq = branch ? `?b=${encodeURIComponent(branch)}` : "";
   // ?theme= previews a theme from the settings page before it is saved; it changes nothing else.
   const previewTheme = params.get("theme");
   const router = useRouter();
   const [data, setData] = useState<GuestMenu | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const cart = useCart(slug, table);
+  const cart = useCart(slug, table || (branch ? `b:${branch}` : ""));
   const [open, setOpen] = useState<MenuItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const [waiterOpen, setWaiterOpen] = useState(false);
@@ -34,7 +37,7 @@ function GuestMenuPage() {
   const tabs = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    api<GuestMenu>(`/public/r/${slug}${table ? `?t=${encodeURIComponent(table)}` : ""}`)
+    api<GuestMenu>(`/public/r/${slug}${table ? `?t=${encodeURIComponent(table)}` : bq}`)
       .then((d) => {
         setData(d);
         document.title = d.restaurant.name;
@@ -43,7 +46,7 @@ function GuestMenuPage() {
       })
       .catch((e: ApiError) => setError(e.message));
     setRecent(recentOrders(slug));
-  }, [slug, table]);
+  }, [slug, table, bq]);
 
   // Highlight the category being read, and keep its tab in view.
   useEffect(() => {
@@ -89,10 +92,19 @@ function GuestMenuPage() {
     <div className="mx-auto min-h-dvh max-w-[640px] bg-bg pb-32 text-ink" style={themeStyle(theme, accent)}>
       <MenuHeader theme={theme} r={r} accent={accent} table={data.table}>
           {!canOrder && <p className="mt-3 rounded-lg bg-subtle px-3 py-2.5 text-[13px] text-muted">{ordering.reason}</p>}
+          {data.branches && !data.table && (
+            <label className="mt-3 flex items-center gap-2 text-[13px] text-muted">
+              <span className="shrink-0">Ordering from</span>
+              <select value={data.branch?.id ?? ""} onChange={(e) => { const sp = new URLSearchParams(params.toString()); sp.set("b", e.target.value); router.replace(`/r/${slug}?${sp.toString()}`); }}
+                className="min-w-0 flex-1 rounded-lg bg-subtle px-3 py-2 font-medium text-heading ring-1 ring-line" style={{ accentColor: accent }}>
+                {data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </label>
+          )}
           {(data.booking || (canOrder && ordering.delivery)) && (
             <div className="mt-3 flex flex-wrap gap-2 text-[13px]">
               {canOrder && ordering.delivery && <span className="rounded-lg bg-subtle px-3 py-2 text-muted ring-1 ring-line">Delivery in about {ordering.delivery.etaMinutes} min{ordering.delivery.areaNote ? ` · ${ordering.delivery.areaNote}` : ""}</span>}
-              {data.booking && <Link href={`/r/${slug}/book`} className="rounded-lg bg-subtle px-3 py-2 font-medium ring-1 ring-line" style={{ color: accent }}>Book a table</Link>}
+              {data.booking && <Link href={`/r/${slug}/book${bq}`} className="rounded-lg bg-subtle px-3 py-2 font-medium ring-1 ring-line" style={{ color: accent }}>Book a table</Link>}
             </div>
           )}
           {recent.length > 0 && (
@@ -164,7 +176,7 @@ function GuestMenuPage() {
 
       {open && <ItemSheet item={open} groups={data.groups} currency={cur} accent={accent} ink={ink} canOrder={canOrder} onClose={() => setOpen(null)} onAdd={(l) => { cart.add(l); setOpen(null); }} />}
       {cartOpen && (
-        <CartSheet data={data} slug={slug} table={table} cart={cart} accent={accent} ink={ink} onClose={() => setCartOpen(false)}
+        <CartSheet data={data} slug={slug} table={table} bq={bq} cart={cart} accent={accent} ink={ink} onClose={() => setCartOpen(false)}
           onPlaced={(token, number) => { rememberOrder(slug, token, number); cart.clear(); router.push(`/r/${slug}/order/${token}`); }}
           onOpenItem={(it) => { setCartOpen(false); setOpen(it); }} />
       )}
@@ -175,7 +187,7 @@ function GuestMenuPage() {
 
 /* ---------------------------------------------------------------- cart */
 
-function CartSheet({ data, slug, table, cart, accent, ink, onClose, onPlaced, onOpenItem }: { data: GuestMenu; slug: string; table: string; cart: ReturnType<typeof useCart>; accent: string; ink: string; onClose: () => void; onPlaced: (token: string, number: number) => void; onOpenItem: (it: MenuItem) => void }) {
+function CartSheet({ data, slug, table, bq, cart, accent, ink, onClose, onPlaced, onOpenItem }: { data: GuestMenu; slug: string; table: string; bq: string; cart: ReturnType<typeof useCart>; accent: string; ink: string; onClose: () => void; onPlaced: (token: string, number: number) => void; onOpenItem: (it: MenuItem) => void }) {
   const ideas = suggest(data.pairings, cart.lines.map((l) => l.itemId), data.categories);
   const o = data.ordering, cur = data.restaurant.currency;
   const [name, setName] = useState("");
@@ -197,10 +209,10 @@ function CartSheet({ data, slug, table, cart, accent, ink, onClose, onPlaced, on
     if (!cart.count) return setQuote(null);
     let live = true;
     const t = setTimeout(() => {
-      api<Quote>(`/public/r/${slug}/quote`, { method: "POST", body: { table, items: JSON.parse(sig), delivery } }).then((q) => live && setQuote(q), () => live && setQuote(null));
+      api<Quote>(`/public/r/${slug}/quote${bq}`, { method: "POST", body: { table, items: JSON.parse(sig), delivery } }).then((q) => live && setQuote(q), () => live && setQuote(null));
     }, 250);
     return () => { live = false; clearTimeout(t); };
-  }, [sig, slug, table, cart.count, delivery]);
+  }, [sig, slug, table, bq, cart.count, delivery]);
   const short = delivery && o.delivery && cart.total < o.delivery.minOrder ? o.delivery.minOrder - cart.total : 0;
   const total = quote?.total ?? cart.total;
 
@@ -218,7 +230,7 @@ function CartSheet({ data, slug, table, cart, accent, ink, onClose, onPlaced, on
       if (name) localStorage.setItem("rd_guest_name", name);
       if (phone) localStorage.setItem("rd_guest_phone", phone);
       if (delivery && address) { localStorage.setItem("rd_guest_address", address); localStorage.setItem("rd_guest_landmark", landmark); }
-      const res = await api<{ token: string; number: number; payment?: GuestCheckout }>(`/public/r/${slug}/orders`, {
+      const res = await api<{ token: string; number: number; payment?: GuestCheckout }>(`/public/r/${slug}/orders${bq}`, {
         method: "POST",
         body: { table, name, phone, note, payOnline, items, delivery, address, landmark },
       });
@@ -246,7 +258,7 @@ function CartSheet({ data, slug, table, cart, accent, ink, onClose, onPlaced, on
         <AccentButton accent={accent} ink={ink} className="w-full" disabled={busy || !cart.count || short > 0} onClick={() => void place()}>
           {busy ? "Sending…" : payOnline ? `Pay ${money(total, cur, { exact: true })}` : `Place order · ${money(total, cur, { exact: true })}`}
         </AccentButton>
-        <p className="mt-2 text-center text-[12px] text-muted">{payOnline ? "Your order goes to the kitchen with your payment." : delivery ? "Pay the driver when your order arrives." : "Pay at your table or the counter."}</p>
+        <p className="mt-2 text-center text-[12px] text-muted">{payOnline ? "Your order goes to the kitchen with your payment." : delivery ? "Pay the driver when your order arrives." : data.table ? "Pay at your table or the counter." : "Pay at the counter when you collect."}</p>
       </div>
     }>
       <ul className="divide-y divide-line px-5">
@@ -302,7 +314,7 @@ function CartSheet({ data, slug, table, cart, accent, ink, onClose, onPlaced, on
         <GuestInput label="Note for the restaurant (optional)" value={note} onChange={setNote} accent={accent} />
         {o.payMode === "either" && (
           <div className="grid grid-cols-2 gap-2 pt-1" role="radiogroup" aria-label="When to pay">
-            {[{ v: false, t: "Pay later", s: "At the table or counter" }, { v: true, t: "Pay now", s: "Online, by card or UPI" }].map((x) => (
+            {[{ v: false, t: "Pay later", s: delivery ? "To the driver" : data.table ? "At the table or counter" : "At the counter" }, { v: true, t: "Pay now", s: "Online, by card or UPI" }].map((x) => (
               <button key={x.t} type="button" role="radio" aria-checked={payOnline === x.v} onClick={() => setPayOnline(x.v)}
                 className={`rounded-xl px-3 py-2.5 text-left ${payOnline === x.v ? "ring-2 ring-[color:var(--accent)]" : "ring-1 ring-line"}`}>
                 <span className="block text-sm font-semibold text-heading">{x.t}</span><span className="text-[12px] text-muted">{x.s}</span>

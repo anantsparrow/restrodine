@@ -7,7 +7,7 @@ import { Banner, Button, Card, Field, Input, PageHeader, Select, Skeleton, Texta
 import { api, useApi, useFormError } from "@/lib/client";
 import { COUNTRIES, CURRENCIES, timeZones } from "@/lib/regions";
 
-interface Detail { restaurant: { name: string; email: string | null; phone: string | null; address: string | null; taxId: string | null; country: string; currency: string; timezone: string } }
+interface Detail { restaurant: { name: string; email: string | null; phone: string | null; address: string | null; taxId: string | null; country: string; currency: string; timezone: string; currencyLocked?: boolean } }
 
 export default function SettingsPage() {
   const { me } = useMe();
@@ -70,7 +70,7 @@ function RestaurantForm() {
         <Field id="taxId" label="Tax number" hint="GSTIN, VAT or TRN. Printed on bills." error={err.field("taxId")}><Input id="taxId" value={f.taxId ?? ""} onChange={set("taxId")} /></Field>
         <div className="grid gap-4 sm:grid-cols-3">
           <Field id="country" label="Country"><Select id="country" value={f.country} onChange={set("country")}>{COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</Select></Field>
-          <Field id="currency" label="Currency"><Select id="currency" value={f.currency} onChange={set("currency")}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
+          <Field id="currency" label="Currency" hint={data?.restaurant.currencyLocked ? "Fixed once you've taken orders, since every price and bill is in it." : undefined} error={err.field("currency")}><Select id="currency" value={f.currency} onChange={set("currency")} disabled={data?.restaurant.currencyLocked}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</Select></Field>
           <Field id="timezone" label="Time zone"><Select id="timezone" value={f.timezone} onChange={set("timezone")}>{zones.map((z) => <option key={z}>{z}</option>)}</Select></Field>
         </div>
         <div className="flex justify-end"><Button type="submit" variant="primary" busy={busy}>Save</Button></div>

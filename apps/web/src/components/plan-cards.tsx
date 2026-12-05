@@ -33,6 +33,7 @@ export function PlanCards({ plans, features, limits, cycle, action, currentPlanI
   showTrial?: boolean;
 }) {
   const label = Object.fromEntries(features.map((f) => [f.key, f.label]));
+  const soon = new Set(features.filter((f) => f.soon).map((f) => f.key));
   const order = Object.fromEntries(features.map((f, i) => [f.key, i]));
   return (
     <div className={`grid gap-4 ${plans.length >= 3 ? "lg:grid-cols-3" : plans.length === 2 ? "md:grid-cols-2" : ""}`}>
@@ -76,7 +77,7 @@ export function PlanCards({ plans, features, limits, cycle, action, currentPlanI
               <p className="mb-2 mt-5 text-[13px] font-medium text-heading">{prev ? `Everything in ${prev.name}, plus` : "Includes"}</p>
               <ul className="space-y-1.5 text-[13px] text-ink">
                 {added.map((f) => (
-                  <li key={f} className="flex gap-2"><IconCheck className="mt-0.5 shrink-0 text-brand" />{label[f] ?? f}</li>
+                  <li key={f} className={`flex gap-2 ${soon.has(f) ? "text-muted" : ""}`}><IconCheck className={`mt-0.5 shrink-0 ${soon.has(f) ? "text-faint" : "text-brand"}`} /><span>{label[f] ?? f}{soon.has(f) && <span className="ml-1.5 text-[12px] text-faint">coming soon</span>}</span></li>
                 ))}
               </ul>
             </div>

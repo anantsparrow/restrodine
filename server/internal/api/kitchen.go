@@ -25,14 +25,14 @@ type dbtx interface {
 
 // priceLines checks every line against the live menu and prices it on the server; no browser sets a price.
 // Guests only see categories open at this hour; staff can ring up anything on the menu.
-func (s *Server) priceLines(ctx context.Context, restaurantID, tz string, lines []cartLine, respectTimes bool) ([]pricedLine, int64, error) {
+func (s *Server) priceLines(ctx context.Context, restaurantID, branchID, tz string, lines []cartLine, respectTimes bool) ([]pricedLine, int64, error) {
 	if len(lines) == 0 {
 		return nil, 0, invalid("items", "The order is empty.")
 	}
 	if len(lines) > 50 {
 		return nil, 0, invalid("items", "That's a big order. Split it into two.")
 	}
-	cats, groups, err := s.loadMenu(ctx, restaurantID, true)
+	cats, groups, err := s.branchMenu(ctx, restaurantID, branchID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -283,8 +283,13 @@ func syncOrder(ctx context.Context, q dbtx, orderID string) error {
 		if _, err := q.Exec(ctx, `UPDATE orders SET status=$2 WHERE id::text=$1`, orderID, next); err != nil {
 			return err
 		}
-		_, err := q.Exec(ctx, `INSERT INTO order_events (order_id, status) VALUES ($1::uuid,$2)`, orderID, next)
-		return err
+		if _, err := q.Exec(ctx, `INSERT INTO order_events (order_id, status) VALUES ($1::uuid,$2)`, orderID, next); err != nil {
+			return err
+		}
+		if next == "served" {
+			_, err := closeIfSettled(ctx, q, orderID)
+			return err
+		}
 	}
 	return nil
 }
@@ -377,7 +382,7 @@ func (s *Server) posBootstrap(w http.ResponseWriter, r *http.Request) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	cats, groups, err := s.loadMenu(ctx, t.RestaurantID, true)
+	cats, groups, err := s.branchMenu(ctx, t.RestaurantID, branch)
 	if err != nil {
 		return err
 	}
@@ -476,7 +481,7 @@ func (s *Server) posCreateOrder(w http.ResponseWriter, r *http.Request) error {
 	if len(b.CustomerName) > 60 || len(b.CustomerPhone) > 20 || len(b.Note) > 300 {
 		return invalid("note", "Keep it shorter.")
 	}
-	lines, subtotal, err := s.priceLines(ctx, t.RestaurantID, t.Timezone, b.Items, false)
+	lines, subtotal, err := s.priceLines(ctx, t.RestaurantID, branch, t.Timezone, b.Items, false)
 	if err != nil {
 		return err
 	}
@@ -581,7 +586,11 @@ func (s *Server) addItems(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &b); err != nil {
 		return err
 	}
-	lines, _, err := s.priceLines(ctx, t.RestaurantID, t.Timezone, b.Items, false)
+	var orderBranch string
+	if err := s.DB.QueryRow(ctx, `SELECT branch_id FROM orders WHERE id::text=$1 AND restaurant_id=$2`, r.PathValue("id"), t.RestaurantID).Scan(&orderBranch); err != nil {
+		return notFound("That order")
+	}
+	lines, _, err := s.priceLines(ctx, t.RestaurantID, orderBranch, t.Timezone, b.Items, false)
 	if err != nil {
 		return err
 	}

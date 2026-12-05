@@ -17,6 +17,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/kitchen", label: "Kitchen", Icon: IconFlame, show: (me) => can(me, "kitchen.view") && has(me, "kitchen_display") },
       { href: "/app/tables", label: "Tables", Icon: IconGrid, show: (me) => has(me, "tables", "qr_ordering") },
       { href: "/app/menu", label: "Menu", Icon: IconBook, show: (me) => can(me, "menu.view") && has(me, "menu") },
+      { href: "/app/sold-out", label: "Sold out", Icon: IconLayers, show: (me) => has(me, "menu") && (can(me, "menu.manage") || can(me, "kitchen.view") || can(me, "orders.manage") || can(me, "pos.use")) },
       { href: "/app/ordering", label: "Ordering", Icon: IconPhone, show: (me) => can(me, "settings.manage") && has(me, "qr_ordering") },
     ],
   },
@@ -49,7 +50,7 @@ const GROUPS: NavGroup[] = [
     items: [
       { href: "/app/staff", label: "Staff", Icon: IconUsers, show: (me) => can(me, "staff.manage") },
       { href: "/app/roles", label: "Roles", Icon: IconLock, show: (me) => can(me, "staff.manage") },
-      { href: "/app/branches", label: "Branches", Icon: IconMapPin },
+      { href: "/app/branches", label: "Branches", Icon: IconMapPin, show: (me) => can(me, "branches.manage") },
       { href: "/app/print-studio", label: "Print studio", Icon: IconLayers, show: (me) => can(me, "settings.manage") },
       { href: "/app/printers", label: "Printers", Icon: IconPrint, show: (me) => can(me, "settings.manage") },
       { href: "/app/devices", label: "Devices", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "multi_pos", "kiosk") },
@@ -59,7 +60,7 @@ const GROUPS: NavGroup[] = [
   },
   { title: "Account", items: [{ href: "/app/billing", label: "Billing", Icon: IconCard, show: (me) => can(me, "billing.manage") }] },
 ];
-const BOTTOM: NavItem[] = [{ href: "/app/settings", label: "Settings", Icon: IconGear }];
+const BOTTOM: NavItem[] = [{ href: "/app/settings", label: "Settings", Icon: IconGear, show: (me) => can(me, "settings.manage") }];
 
 function Banner({ me }: { me: Me }) {
   const r = me.restaurant;

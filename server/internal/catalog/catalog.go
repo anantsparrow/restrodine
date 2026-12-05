@@ -9,43 +9,45 @@ type Feature struct {
 	Label string `json:"label"`
 	Group string `json:"group"`
 	Phase int    `json:"phase"`
+	// Soon marks a feature that isn't built yet. Plans may include it, but every page selling it says "coming soon".
+	Soon bool `json:"soon,omitempty"`
 }
 
 var Features = []Feature{
-	{"menu", "Menu management", "Ordering", 1},
-	{"qr_ordering", "QR menu and table ordering", "Ordering", 1},
-	{"online_payments", "Online payments from guests", "Ordering", 1},
-	{"waiter_requests", "Call waiter", "Ordering", 1},
-	{"theme", "Ordering site themes", "Ordering", 1},
-	{"pos", "Point of sale", "Operations", 2},
-	{"kot", "Kitchen order tickets", "Operations", 2},
-	{"kitchen_display", "Kitchen display", "Operations", 2},
-	{"tables", "Tables and floor plan", "Operations", 2},
-	{"cash_register", "Cash register and Z report", "Operations", 3},
-	{"expenses", "Expenses", "Operations", 3},
-	{"reservations", "Reservations", "Guests", 4},
-	{"delivery", "Delivery and drivers", "Guests", 4},
-	{"customers", "Customer database", "Guests", 4},
-	{"customer_display", "Customer display", "Guests", 4},
-	{"reports", "Reports", "Insights", 5},
-	{"report_export", "Export reports", "Insights", 5},
-	{"multi_branch", "Multiple branches", "Insights", 5},
-	{"inventory", "Inventory and recipes", "Modules", 6},
-	{"multi_kitchen", "Multi-kitchen routing", "Modules", 6},
-	{"multi_pos", "Multiple POS terminals", "Modules", 6},
-	{"kiosk", "Self-order kiosk", "Modules", 6},
-	{"loyalty", "Loyalty points", "Modules", 6},
-	{"whatsapp", "WhatsApp notifications", "Modules", 6},
-	{"sms", "SMS notifications", "Modules", 6},
-	{"custom_domain", "Custom domain", "Modules", 6},
-	{"api", "REST API and webhooks", "Platform", 7},
-	{"ai_insights", "AI insights", "Platform", 7},
-	{"feedback", "Guest feedback and Google reviews", "Guests", 8},
-	{"waitlist", "Waitlist", "Guests", 8},
-	{"upsell", "Dish suggestions", "Ordering", 8},
-	{"attendance", "Shifts and attendance", "Operations", 8},
-	{"accounting_export", "GST returns and Tally export", "Insights", 8},
-	{"aggregators", "Swiggy and Zomato orders", "Modules", 8},
+	{Key: "menu", Label: "Menu management", Group: "Ordering", Phase: 1},
+	{Key: "qr_ordering", Label: "QR menu and table ordering", Group: "Ordering", Phase: 1},
+	{Key: "online_payments", Label: "Online payments from guests", Group: "Ordering", Phase: 1},
+	{Key: "waiter_requests", Label: "Call waiter", Group: "Ordering", Phase: 1},
+	{Key: "theme", Label: "Ordering site themes", Group: "Ordering", Phase: 1},
+	{Key: "pos", Label: "Point of sale", Group: "Operations", Phase: 2},
+	{Key: "kot", Label: "Kitchen order tickets", Group: "Operations", Phase: 2},
+	{Key: "kitchen_display", Label: "Kitchen display", Group: "Operations", Phase: 2},
+	{Key: "tables", Label: "Tables and floor plan", Group: "Operations", Phase: 2},
+	{Key: "cash_register", Label: "Cash register and Z report", Group: "Operations", Phase: 3},
+	{Key: "expenses", Label: "Expenses", Group: "Operations", Phase: 3},
+	{Key: "reservations", Label: "Reservations", Group: "Guests", Phase: 4},
+	{Key: "delivery", Label: "Delivery and drivers", Group: "Guests", Phase: 4},
+	{Key: "customers", Label: "Customer database", Group: "Guests", Phase: 4},
+	{Key: "customer_display", Label: "Customer display", Group: "Guests", Phase: 4},
+	{Key: "reports", Label: "Reports", Group: "Insights", Phase: 5},
+	{Key: "report_export", Label: "Export reports", Group: "Insights", Phase: 5},
+	{Key: "multi_branch", Label: "Multiple branches", Group: "Insights", Phase: 5},
+	{Key: "inventory", Label: "Inventory and recipes", Group: "Modules", Phase: 6},
+	{Key: "multi_kitchen", Label: "Multi-kitchen routing", Group: "Modules", Phase: 6},
+	{Key: "multi_pos", Label: "Multiple POS terminals", Group: "Modules", Phase: 6},
+	{Key: "kiosk", Label: "Self-order kiosk", Group: "Modules", Phase: 6},
+	{Key: "loyalty", Label: "Loyalty points", Group: "Modules", Phase: 6},
+	{Key: "whatsapp", Label: "WhatsApp notifications", Group: "Modules", Phase: 6},
+	{Key: "sms", Label: "SMS notifications", Group: "Modules", Phase: 6},
+	{Key: "custom_domain", Label: "Custom domain", Group: "Modules", Phase: 6},
+	{Key: "api", Label: "REST API and webhooks", Group: "Platform", Phase: 7},
+	{Key: "ai_insights", Label: "AI insights", Group: "Platform", Phase: 7, Soon: true},
+	{Key: "feedback", Label: "Guest feedback and Google reviews", Group: "Guests", Phase: 8},
+	{Key: "waitlist", Label: "Waitlist", Group: "Guests", Phase: 8},
+	{Key: "upsell", Label: "Dish suggestions", Group: "Ordering", Phase: 8},
+	{Key: "attendance", Label: "Shifts and attendance", Group: "Operations", Phase: 8, Soon: true},
+	{Key: "accounting_export", Label: "GST returns and Tally export", Group: "Insights", Phase: 8},
+	{Key: "aggregators", Label: "Swiggy and Zomato orders", Group: "Modules", Phase: 8, Soon: true},
 }
 
 // Limit is a countable cap a plan sets. A plan without the key is unlimited.
@@ -94,7 +96,6 @@ var Permissions = []Permission{
 	{"settings.manage", "Edit restaurant settings", "Admin"},
 	{"billing.manage", "Manage the subscription", "Admin"},
 	{"api.manage", "Manage API keys and webhooks", "Admin"},
-	{"shifts.manage", "Plan shifts and edit attendance", "Admin"},
 }
 
 // DefaultRoles are created for every new restaurant. Owner gets everything and cannot be edited.
@@ -102,7 +103,7 @@ var DefaultRoles = []struct {
 	Name  string
 	Perms []string
 }{
-	{"Manager", []string{"orders.view", "orders.manage", "orders.cancel", "pos.use", "payments.take", "discounts.give", "kitchen.view", "menu.view", "menu.manage", "tables.manage", "reservations.manage", "delivery.manage", "customers.view", "customers.manage", "reports.view", "cash.manage", "expenses.manage", "staff.manage", "inventory.view", "inventory.manage", "shifts.manage"}},
+	{"Manager", []string{"orders.view", "orders.manage", "orders.cancel", "pos.use", "payments.take", "discounts.give", "kitchen.view", "menu.view", "menu.manage", "tables.manage", "reservations.manage", "delivery.manage", "customers.view", "customers.manage", "reports.view", "cash.manage", "expenses.manage", "staff.manage", "inventory.view", "inventory.manage"}},
 	{"Cashier", []string{"orders.view", "orders.manage", "pos.use", "payments.take", "menu.view", "delivery.manage", "customers.view", "cash.manage"}},
 	{"Waiter", []string{"orders.view", "orders.manage", "menu.view", "reservations.manage", "customers.view"}},
 	{"Chef", []string{"orders.view", "kitchen.view", "menu.view", "inventory.view"}},

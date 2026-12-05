@@ -252,13 +252,33 @@ func (s *Server) findPlace(ctx context.Context, slug, token string) (*guestPlace
 	return &g, nil
 }
 
+// atBranch points a guest link without a table at one branch: the restaurant's takeaway, booking or waitlist link
+// for that branch carries ?b=<branch id>.
+func (s *Server) atBranch(ctx context.Context, g *guestPlace, branchID string) error {
+	if branchID == "" || g.TableID != nil {
+		return nil
+	}
+	var ok bool
+	if err := s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM branches WHERE id::text=$1 AND restaurant_id=$2)`, branchID, g.RestaurantID).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return Err(404, "not_found", "This branch isn't taking orders here any more.")
+	}
+	g.BranchID = branchID
+	return nil
+}
+
 func (s *Server) guestMenu(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	g, err := s.findPlace(ctx, r.PathValue("slug"), r.URL.Query().Get("t"))
 	if err != nil {
 		return err
 	}
-	cats, groups, err := s.loadMenu(ctx, g.RestaurantID, true)
+	if err := s.atBranch(ctx, g, r.URL.Query().Get("b")); err != nil {
+		return err
+	}
+	cats, groups, err := s.branchMenu(ctx, g.RestaurantID, g.BranchID)
 	if err != nil {
 		return err
 	}
@@ -282,8 +302,17 @@ func (s *Server) guestMenu(w http.ResponseWriter, r *http.Request) error {
 			booking = rs.Online
 		}
 	}
+	// A takeaway link for a chain: the guest picks which branch they're ordering from.
+	var branches any
+	var branchName string
+	_ = s.DB.QueryRow(ctx, `SELECT name FROM branches WHERE id=$1`, g.BranchID).Scan(&branchName)
+	if g.TableID == nil && g.Kiosk == nil {
+		if list, err := s.namedList(ctx, `SELECT id, name FROM branches WHERE restaurant_id=$1 ORDER BY is_default DESC, name`, g.RestaurantID); err == nil && len(list) > 1 {
+			branches = list
+		}
+	}
 	return ok(w, map[string]any{
-		"booking": booking,
+		"booking": booking, "branch": map[string]any{"id": g.BranchID, "name": branchName}, "branches": branches,
 		"restaurant": map[string]any{"name": g.Name, "slug": g.Slug, "currency": g.Currency, "address": g.Address, "phone": g.Phone,
 			"logoUrl": mediaURL(g.Settings.Logo), "coverUrl": mediaURL(g.Settings.Cover), "accent": g.Settings.Accent, "theme": g.Settings.Theme, "welcome": g.Settings.Welcome},
 		"table": g.TableName, "pairings": s.guestPairings(ctx, g),
@@ -315,7 +344,7 @@ type pricedLine struct {
 }
 
 func (s *Server) priceCart(ctx context.Context, g *guestPlace, lines []cartLine) ([]pricedLine, int64, error) {
-	return s.priceLines(ctx, g.RestaurantID, g.Timezone, lines, true)
+	return s.priceLines(ctx, g.RestaurantID, g.BranchID, g.Timezone, lines, true)
 }
 
 func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
@@ -323,7 +352,7 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 	// A kiosk is one device taking every walk-in's order, so it is limited per kiosk rather than per address.
 	kioskToken := r.PathValue("token")
 	if kioskToken == "" {
-		if err := s.rateLimit("order:"+clientIP(r), 12, 10*time.Minute); err != nil {
+		if err := s.guestLimit(r, "order", r.PathValue("slug"), 150, 400, 10*time.Minute); err != nil {
 			return err
 		}
 	} else if err := s.rateLimit("kiosk:"+kioskToken, 120, 10*time.Minute); err != nil {
@@ -351,6 +380,9 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 		b.Delivery = false
 	} else {
 		g, err = s.findPlace(ctx, r.PathValue("slug"), b.Table)
+		if err == nil {
+			err = s.atBranch(ctx, g, r.URL.Query().Get("b"))
+		}
 	}
 	if err != nil {
 		return err
@@ -698,7 +730,7 @@ func (s *Server) guestOrderView(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) guestPay(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	if err := s.rateLimit("gpay:"+clientIP(r), 20, 10*time.Minute); err != nil {
+	if err := s.guestLimit(r, "pay", r.PathValue("token"), 30, 400, 10*time.Minute); err != nil {
 		return err
 	}
 	o, err := s.findGuestOrder(ctx, r.PathValue("token"))
@@ -796,7 +828,7 @@ func (s *Server) guestSimulate(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) callWaiter(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	if err := s.rateLimit("waiter:"+clientIP(r), 10, 10*time.Minute); err != nil {
+	if err := s.guestLimit(r, "waiter", r.PathValue("slug"), 150, 400, 10*time.Minute); err != nil {
 		return err
 	}
 	var b struct{ Table, Kind string }

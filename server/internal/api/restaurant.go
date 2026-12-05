@@ -25,6 +25,9 @@ func (s *Server) getRestaurant(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := t.public()
 	out["email"], out["phone"], out["address"], out["taxId"], out["createdAt"] = email, phone, address, taxID, createdAt
+	var used bool
+	_ = s.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM orders WHERE restaurant_id=$1)`, t.RestaurantID).Scan(&used)
+	out["currencyLocked"] = used
 	return ok(w, map[string]any{"restaurant": out, "checklist": s.checklist(r.Context(), t, phone, address)})
 }
 
@@ -115,6 +118,17 @@ func (s *Server) updateRestaurant(w http.ResponseWriter, r *http.Request) error 
 	if v := strings.ToUpper(trim(b.Currency)); v != "" {
 		if _, ok := catalog.Currencies[v]; !ok {
 			return invalid("currency", "Choose a supported currency.")
+		}
+		if v != t.Currency {
+			// Prices and bills are stored as amounts in the currency's smallest unit, so switching would silently reprice
+			// the menu and mix currencies in past reports.
+			var used bool
+			if err := s.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM orders WHERE restaurant_id=$1)`, t.RestaurantID).Scan(&used); err != nil {
+				return err
+			}
+			if used {
+				return invalid("currency", "The currency can't change once you've taken orders: every price and past bill is in "+t.Currency+".")
+			}
 		}
 		currency = v
 	}

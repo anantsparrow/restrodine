@@ -1088,7 +1088,11 @@ func itemTaxes(ctx context.Context, q dbtx, restaurantID, itemID string) ([]taxR
 // guestQuote prices a guest's cart the way the order will be billed, so the amount they pay matches.
 func (s *Server) guestQuote(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
-	if err := s.rateLimit("quote:"+clientIP(r), 120, 10*time.Minute); err != nil {
+	scope := r.PathValue("slug")
+	if scope == "" {
+		scope = "kiosk:" + r.PathValue("token")
+	}
+	if err := s.guestLimit(r, "quote", scope, 1500, 4000, 10*time.Minute); err != nil {
 		return err
 	}
 	var b struct {
@@ -1106,6 +1110,9 @@ func (s *Server) guestQuote(w http.ResponseWriter, r *http.Request) error {
 		g, err = s.findKiosk(ctx, token)
 	} else {
 		g, err = s.findPlace(ctx, r.PathValue("slug"), b.Table)
+		if err == nil {
+			err = s.atBranch(ctx, g, r.URL.Query().Get("b"))
+		}
 	}
 	if err != nil {
 		return err
