@@ -1,7 +1,7 @@
 /* Restrodine service worker: keeps the app's pages and code on the device so the POS and kitchen screen
    open without internet. Data (/api) is never cached here: offline orders live in the POS's own outbox. */
 const VERSION = "rd-v1";
-const SHELL = ["/app/pos", "/app/kitchen", "/app"];
+const SHELL = ["/app/pos", "/app/kitchen", "/app", "/captain"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => Promise.all(SHELL.map((u) => c.add(new Request(u, { credentials: "include" })).catch(() => {})))));
@@ -32,7 +32,7 @@ self.addEventListener("fetch", (e) => {
   }
 
   // The app's own pages: the network first, the saved copy when offline.
-  if (url.pathname.startsWith("/app")) {
+  if (url.pathname.startsWith("/app") || url.pathname.startsWith("/captain")) {
     e.respondWith(fetch(req).then((res) => {
       if (res.ok && !res.redirected) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
       return res;

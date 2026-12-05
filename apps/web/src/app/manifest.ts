@@ -19,6 +19,7 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
     shortcuts: [
       { name: "POS", url: "/app/pos" },
+      { name: "Captain", url: "/captain" },
       { name: "Kitchen", url: "/app/kitchen" },
       { name: "Orders", url: "/app/orders" },
     ],

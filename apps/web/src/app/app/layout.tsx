@@ -7,11 +7,12 @@ import { daysUntil, STATUS } from "@/lib/format";
 import type { Me } from "@/lib/types";
 
 const GROUPS: NavGroup[] = [
-  { title: null, items: [{ href: "/app", label: "Home", Icon: IconHome, exact: true }] },
+  { title: null, items: [{ href: "/app", label: "Home", Icon: IconHome, exact: true }, { href: "/app/today", label: "Today", Icon: IconChart, show: (me) => can(me, "reports.view") && has(me, "reports") }] },
   {
     title: "Service",
     items: [
       { href: "/app/pos", label: "POS", Icon: IconRegister, show: (me) => can(me, "pos.use") && has(me, "pos") },
+      { href: "/captain", label: "Captain app", Icon: IconPhone, show: (me) => (can(me, "orders.manage") || can(me, "pos.use")) && has(me, "pos") && has(me, "tables") },
       { href: "/app/orders", label: "Orders", Icon: IconReceipt, show: (me) => can(me, "orders.view") },
       { href: "/app/kitchen", label: "Kitchen", Icon: IconFlame, show: (me) => can(me, "kitchen.view") && has(me, "kitchen_display") },
       { href: "/app/tables", label: "Tables", Icon: IconGrid, show: (me) => has(me, "tables", "qr_ordering") },

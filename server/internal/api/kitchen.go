@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -898,4 +900,21 @@ func (s *Server) offlineBilling(ctx context.Context, restaurantID string) (map[s
 	return map[string]any{"pricesIncludeTax": bs.PricesIncludeTax, "serviceChargeBp": bs.ServiceChargeBp, "serviceChargeTypes": bs.ServiceChargeTypes,
 		"serviceChargeTaxable": bs.ServiceChargeTaxable, "roundTotal": bs.RoundTotal, "taxGroups": groups, "defaultTaxGroup": def,
 		"header": bs.BillHeader, "footer": bs.BillFooter}, rows.Err()
+}
+
+// captainCreateOrder is a POS order taken at a table by a waiter: dine-in only.
+func (s *Server) captainCreateOrder(w http.ResponseWriter, r *http.Request) error {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	var peek struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(body, &peek)
+	if peek.Type != "dine_in" {
+		return invalid("type", "The captain app takes table orders only.")
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return s.posCreateOrder(w, r)
 }

@@ -126,6 +126,9 @@ func (s *Server) Routes() http.Handler {
 	// Phase 2: POS, kitchen tickets, kitchen display
 	tenant("GET /pos", "pos.use", "pos", s.posBootstrap)
 	tenant("POST /pos/orders", "pos.use", "pos", s.posCreateOrder)
+	// The captain (waiter) app on a phone: the same floor and menu, for staff who take orders at the table.
+	tenant("GET /captain", "orders.manage|pos.use", "pos", s.posBootstrap)
+	tenant("POST /captain/orders", "orders.manage|pos.use", "pos", s.captainCreateOrder)
 	tenant("GET /kitchen", "kitchen.view", "kitchen_display", s.kitchen)
 	tenant("POST /kots/{id}/status", "kitchen.view", "kot|kitchen_display", s.setKotStatus)
 	tenant("GET /kots/{id}", "kitchen.view|pos.use|orders.view", "kot", s.getKot)
@@ -269,6 +272,7 @@ func (s *Server) Routes() http.Handler {
 	v1("GET /v1/inventory", "inventory:read", "inventory.view", "inventory", s.listStock)
 
 	tenant("GET /dashboard", "", "", s.dashboard)
+	tenant("GET /owner", "reports.view", "reports", s.owner)
 	tenant("GET /reports/summary", "reports.view", "reports", s.reportSummary)
 	tenant("GET /reports/export", "reports.view", "report_export", s.exportReport)
 
