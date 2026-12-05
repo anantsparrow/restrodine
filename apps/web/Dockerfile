@@ -20,5 +20,5 @@ COPY --from=build --chown=app /app/.next/static ./.next/static
 COPY --from=build --chown=app /app/public ./public
 USER app
 EXPOSE 3400
-HEALTHCHECK --interval=15s --timeout=3s --retries=4 CMD wget -qO- http://127.0.0.1:3400/ >/dev/null || exit 1
+HEALTHCHECK --interval=15s --timeout=3s --retries=4 CMD wget -qO- http://127.0.0.1:3400/icon.svg >/dev/null || exit 1
 CMD ["node", "server.js"]
