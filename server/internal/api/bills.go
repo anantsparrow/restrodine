@@ -599,8 +599,8 @@ func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string)
 	}
 	var g struct {
 		Legal, BranchLegal, FSSAI, BranchFSSAI, BranchGSTIN, SellerGSTIN, Scheme, CustGSTIN, CustCompany *string
-		RestScheme                                                                                     string
-		Prints                                                                                         int
+		RestScheme                                                                                       string
+		Prints                                                                                           int
 	}
 	if err := s.DB.QueryRow(ctx, `SELECT re.legal_name, b.legal_name, re.fssai, b.fssai, b.gstin, o.seller_gstin, o.gst_scheme, o.customer_gstin, o.customer_company, re.gst_scheme, o.bill_prints
 		FROM orders o JOIN restaurants re ON re.id=o.restaurant_id JOIN branches b ON b.id=o.branch_id WHERE o.id::text=$1`, orderID).
