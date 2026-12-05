@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"net/mail"
 	"regexp"
@@ -30,10 +31,12 @@ const (
 )
 
 type User struct {
-	ID           string `json:"id"`
-	Email        string `json:"email"`
-	Name         string `json:"name"`
-	IsSuperadmin bool   `json:"isSuperadmin"`
+	ID            string `json:"id"`
+	Email         string `json:"email"`
+	Name          string `json:"name"`
+	IsSuperadmin  bool   `json:"isSuperadmin"`
+	EmailVerified bool   `json:"emailVerified"`
+	TwoFactor     bool   `json:"twoFactor"`
 }
 
 type session struct {
@@ -116,10 +119,11 @@ func (s *Server) requireUser(fn handler) handler {
 		var u User
 		var sess session
 		err = s.DB.QueryRow(r.Context(), `
-			SELECT s.id, s.restaurant_id, u.id, u.email, u.name, u.is_superadmin
+			SELECT s.id, s.restaurant_id, u.id, u.email, u.name, u.is_superadmin,
+			       u.email_verified_at IS NOT NULL, u.totp_enabled_at IS NOT NULL
 			FROM sessions s JOIN users u ON u.id = s.user_id
 			WHERE s.id=$1 AND s.expires_at > now() AND u.disabled_at IS NULL`, sha256hex(c.Value)).
-			Scan(&sess.ID, &sess.RestaurantID, &u.ID, &u.Email, &u.Name, &u.IsSuperadmin)
+			Scan(&sess.ID, &sess.RestaurantID, &u.ID, &u.Email, &u.Name, &u.IsSuperadmin, &u.EmailVerified, &u.TwoFactor)
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.clearCookie(w)
 			return Err(401, "unauthenticated", "Your session has ended. Sign in again.")
@@ -135,8 +139,12 @@ func (s *Server) requireUser(fn handler) handler {
 
 func (s *Server) requireSuperadmin(fn handler) handler {
 	return s.requireUser(func(w http.ResponseWriter, r *http.Request) error {
-		if !userOf(r).IsSuperadmin {
+		u := userOf(r)
+		if !u.IsSuperadmin {
 			return Err(403, "forbidden", "This page is for platform admins.")
+		}
+		if s.adminNeeds2FA() && !u.TwoFactor {
+			return Err(403, "two_factor_required", "Turn on two-step sign-in to use the admin panel.")
 		}
 		return fn(w, r)
 	})
@@ -152,6 +160,7 @@ type signupBody struct {
 	Country        string `json:"country"`
 	Currency       string `json:"currency"`
 	Timezone       string `json:"timezone"`
+	Captcha        string `json:"captcha"`
 }
 
 func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
@@ -168,6 +177,9 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !settings.SignupsOpen {
 		return Err(403, "signups_closed", "New sign-ups are paused right now.")
+	}
+	if err := s.checkHuman(r, b.Captcha); err != nil {
+		return err
 	}
 	name, err := requireName("name", b.Name, 80)
 	if err != nil {
@@ -241,6 +253,9 @@ func (s *Server) signup(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.audit(ctx, &restaurantID, &userID, clientIP(r), "restaurant.signup", map[string]any{"name": rname})
+	if err := s.sendVerification(ctx, userID, email, name); err != nil {
+		log.Printf("signup: verification email to %s: %v", email, err)
+	}
 	if err := s.startSession(ctx, w, r, userID, &restaurantID); err != nil {
 		return err
 	}
@@ -326,7 +341,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	var id, hash string
 	var disabled *time.Time
-	err := s.DB.QueryRow(r.Context(), `SELECT id, password_hash, disabled_at FROM users WHERE email=$1`, email).Scan(&id, &hash, &disabled)
+	var twoFactor bool
+	err := s.DB.QueryRow(r.Context(), `SELECT id, password_hash, disabled_at, totp_enabled_at IS NOT NULL FROM users WHERE email=$1`, email).Scan(&id, &hash, &disabled, &twoFactor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		checkPassword(string(dummyHash), b.Password)
 		return Err(401, "invalid_credentials", "That email and password don't match.")
@@ -339,6 +355,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	}
 	if disabled != nil {
 		return Err(403, "account_disabled", "This account is disabled. Contact support.")
+	}
+	if twoFactor {
+		token := randomToken(32)
+		if _, err := s.DB.Exec(r.Context(), `INSERT INTO login_challenges (token_hash, user_id, expires_at) VALUES ($1,$2, now() + interval '5 minutes')`, sha256hex(token), id); err != nil {
+			return err
+		}
+		return ok(w, map[string]any{"ok": false, "twoFactor": true, "challenge": token})
 	}
 	var restaurantID *string
 	_ = s.DB.QueryRow(r.Context(), `SELECT restaurant_id FROM memberships WHERE user_id=$1 AND disabled_at IS NULL ORDER BY created_at LIMIT 1`, id).Scan(&restaurantID)
@@ -460,11 +483,14 @@ func (s *Server) switchRestaurant(w http.ResponseWriter, r *http.Request) error 
 
 // forgotPassword always answers the same way so it can't be used to find out who has an account.
 func (s *Server) forgotPassword(w http.ResponseWriter, r *http.Request) error {
-	var b struct{ Email string }
+	var b struct{ Email, Captcha string }
 	if err := decode(r, &b); err != nil {
 		return err
 	}
 	if err := s.rateLimit("forgot:"+clientIP(r), 5, 15*time.Minute); err != nil {
+		return err
+	}
+	if err := s.checkHuman(r, b.Captcha); err != nil {
 		return err
 	}
 	email := strings.ToLower(strings.TrimSpace(b.Email))

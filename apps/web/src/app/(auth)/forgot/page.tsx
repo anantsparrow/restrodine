@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { AuthCard } from "@/components/auth-card";
+import { Captcha } from "@/components/captcha";
 import { Banner, Button, Field, Input } from "@/components/ui";
 import { api, useFormError } from "@/lib/client";
 
@@ -10,16 +11,19 @@ export default function ForgotPage() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const err = useFormError();
+  const [captcha, setCaptcha] = useState("");
+  const [captchaReset, setCaptchaReset] = useState(0);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     err.clear();
     try {
-      await api("/auth/forgot", { method: "POST", body: { email } });
+      await api("/auth/forgot", { method: "POST", body: { email, captcha } });
       setSent(true);
     } catch (e) {
       err.set(e);
+      setCaptchaReset((n) => n + 1);
     } finally {
       setBusy(false);
     }
@@ -35,6 +39,7 @@ export default function ForgotPage() {
           <Field id="email" label="Email">
             <Input id="email" type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
+          <Captcha onToken={setCaptcha} resetKey={captchaReset} />
           <Button type="submit" variant="primary" busy={busy} className="w-full">Send reset link</Button>
         </form>
       )}

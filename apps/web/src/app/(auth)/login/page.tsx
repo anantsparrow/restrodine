@@ -17,23 +17,61 @@ function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState("");
   const err = useFormError();
+
+  async function finish() {
+    const next = safeNext(params.get("next"));
+    if (next) return router.replace(next);
+    const me = await api<Me>("/me");
+    router.replace(me.restaurant ? "/app" : me.user.isSuperadmin ? "/admin" : "/app");
+  }
+
+  async function submitCode(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    err.clear();
+    try {
+      await api("/auth/login/2fa", { method: "POST", body: { challenge, code } });
+      await finish();
+    } catch (e) {
+      err.set(e);
+      if ((e as { code?: string }).code === "challenge_expired") { setChallenge(null); setCode(""); }
+      setBusy(false);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     err.clear();
     try {
-      await api("/auth/login", { method: "POST", body: { email, password } });
-      const next = safeNext(params.get("next"));
-      if (next) return router.replace(next);
-      const me = await api<Me>("/me");
-      router.replace(me.restaurant ? "/app" : me.user.isSuperadmin ? "/admin" : "/app");
+      const r = await api<{ twoFactor?: boolean; challenge?: string }>("/auth/login", { method: "POST", body: { email, password } });
+      if (r.twoFactor && r.challenge) {
+        setChallenge(r.challenge);
+        setBusy(false);
+        return;
+      }
+      await finish();
     } catch (e) {
       err.set(e);
       setBusy(false);
     }
   }
+
+  if (challenge)
+    return (
+      <AuthCard title="Enter your code" description="Open your authenticator app and enter the 6-digit code for Restrodine." footer={<button type="button" className="font-medium text-brand hover:underline" onClick={() => { setChallenge(null); setCode(""); err.clear(); }}>Back</button>}>
+        <form onSubmit={submitCode} className="space-y-4">
+          {err.general && <Banner tone="bad">{err.general}</Banner>}
+          <Field id="code" label="Code" hint="Lost your phone? Enter one of your recovery codes." error={err.field("code")}>
+            <Input id="code" autoComplete="one-time-code" required autoFocus value={code} onChange={(e) => setCode(e.target.value)} />
+          </Field>
+          <Button type="submit" variant="primary" busy={busy} className="w-full">Sign in</Button>
+        </form>
+      </AuthCard>
+    );
 
   return (
     <AuthCard title="Sign in" description="Welcome back." footer={<>New to Restrodine? <Link href="/signup" className="font-medium text-brand hover:underline">Create your restaurant</Link></>}>

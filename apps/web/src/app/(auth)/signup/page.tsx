@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { AuthCard } from "@/components/auth-card";
+import { Captcha } from "@/components/captcha";
 import { Banner, Button, Field, Input, Select } from "@/components/ui";
 import { api, useFormError } from "@/lib/client";
 import { canonicalZone, COUNTRIES, CURRENCIES, timeZones } from "@/lib/regions";
@@ -12,6 +13,8 @@ export default function SignupPage() {
   const [f, setF] = useState({ name: "", email: "", password: "", restaurantName: "", country: "IN", currency: "INR", timezone: "Asia/Kolkata" });
   const [busy, setBusy] = useState(false);
   const err = useFormError();
+  const [captcha, setCaptcha] = useState("");
+  const [captchaReset, setCaptchaReset] = useState(0);
   const zones = useMemo(() => timeZones(), []);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((v) => ({ ...v, [k]: e.target.value }));
 
@@ -32,10 +35,11 @@ export default function SignupPage() {
     setBusy(true);
     err.clear();
     try {
-      await api("/auth/signup", { method: "POST", body: f });
-      router.replace("/app/onboarding");
+      await api("/auth/signup", { method: "POST", body: { ...f, captcha } });
+      router.replace("/verify");
     } catch (e) {
       err.set(e);
+      setCaptchaReset((n) => n + 1);
       setBusy(false);
     }
   }
@@ -74,6 +78,8 @@ export default function SignupPage() {
         <Field id="password" label="Password" hint="At least 8 characters." error={err.field("password")}>
           <Input id="password" type="password" autoComplete="new-password" required minLength={8} value={f.password} onChange={set("password")} invalid={!!err.field("password")} />
         </Field>
+        <Captcha onToken={setCaptcha} resetKey={captchaReset} />
+        <p className="text-[13px] text-muted">By creating an account you agree to the <Link href="/terms" className="underline underline-offset-2 hover:text-heading">Terms</Link> and <Link href="/privacy" className="underline underline-offset-2 hover:text-heading">Privacy policy</Link>.</p>
         <Button type="submit" variant="primary" size="lg" busy={busy} className="w-full">Create restaurant</Button>
       </form>
     </AuthCard>

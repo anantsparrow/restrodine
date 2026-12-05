@@ -28,6 +28,8 @@ func (s *Server) Routes() http.Handler {
 	h("GET /public/plans", s.handlePublicPlans)
 	h("POST /auth/signup", s.signup)
 	h("POST /auth/login", s.login)
+	h("POST /auth/login/2fa", s.loginSecondStep)
+	h("POST /auth/verify", s.verifyEmail)
 	h("POST /auth/logout", s.logout)
 	h("POST /auth/forgot", s.forgotPassword)
 	h("POST /auth/reset", s.resetPassword)
@@ -41,6 +43,12 @@ func (s *Server) Routes() http.Handler {
 	user("PATCH /me", s.updateMe)
 	user("POST /me/password", s.changePassword)
 	user("POST /me/restaurant", s.switchRestaurant)
+	user("POST /me/verify/resend", s.resendVerification)
+	user("GET /me/2fa", s.twoFactorStatus)
+	user("POST /me/2fa/setup", s.twoFactorSetup)
+	user("POST /me/2fa/enable", s.twoFactorEnable)
+	user("POST /me/2fa/disable", s.twoFactorDisable)
+	user("POST /me/2fa/recovery", s.twoFactorRecovery)
 
 	// Restaurant workspace
 	unlocked("GET /restaurant", "", s.getRestaurant)

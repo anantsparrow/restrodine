@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,8 +18,10 @@ import (
 
 func main() {
 	cfg := config.Load()
-	if cfg.Production() && len(cfg.AppSecret) < 32 {
-		log.Fatal("APP_SECRET must be set to 32+ random characters in production")
+	if cfg.Production() {
+		if missing := cfg.MissingForProduction(); len(missing) > 0 {
+			log.Fatalf("refusing to start in production; set: %s", strings.Join(missing, ", "))
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

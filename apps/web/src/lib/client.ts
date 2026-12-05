@@ -35,6 +35,12 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
       if (res.status === 401 && !PUBLIC.some((p) => here.startsWith(p)) && here !== "/" && here !== "/pricing") {
         window.location.href = `/login?next=${encodeURIComponent(here + window.location.search)}`;
       }
+      if (res.status === 403 && e?.code === "email_unverified" && !here.startsWith("/verify")) {
+        window.location.href = "/verify";
+      }
+      if (res.status === 403 && e?.code === "two_factor_required" && !here.startsWith("/security")) {
+        window.location.href = "/security";
+      }
       // The subscription ended: everything except billing and settings is closed.
       if (res.status === 402 && here.startsWith("/app") && !here.startsWith("/app/billing")) {
         window.location.href = "/app/billing?expired=1";

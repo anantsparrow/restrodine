@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { can, useMe } from "@/components/app-shell";
 import { useToast } from "@/components/toast";
@@ -18,6 +19,12 @@ export default function SettingsPage() {
         <div className="space-y-6">
           <ProfileForm />
           <PasswordForm />
+          <Card title="Two-step sign-in" description="A code from your phone after your password.">
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-sm text-body">{me?.user.twoFactor ? "On" : "Off"}</span>
+              <Link href="/security"><Button>{me?.user.twoFactor ? "Manage" : "Set up"}</Button></Link>
+            </div>
+          </Card>
         </div>
       </div>
     </div>

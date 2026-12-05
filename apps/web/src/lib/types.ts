@@ -42,7 +42,7 @@ export interface Restaurant {
 }
 
 export interface Me {
-  user: { id: string; email: string; name: string; isSuperadmin: boolean };
+  user: { id: string; email: string; name: string; isSuperadmin: boolean; emailVerified: boolean; twoFactor: boolean };
   restaurant: Restaurant | null;
   role: { name: string; isOwner: boolean; permissions: string[] } | null;
   access?: { locked: boolean; suspended: boolean; pastDue: boolean };

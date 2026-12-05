@@ -39,8 +39,12 @@ export async function SiteFooter() {
     <footer className="border-t border-line">
       <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-4 px-6 py-8 text-[13px] text-muted">
         <span className="flex items-center gap-3"><Logo size={20} /><span>© {new Date().getFullYear()}</span></span>
-        <nav className="flex gap-5">
+        <nav className="flex flex-wrap gap-x-5 gap-y-2">
           <Link href="/pricing" className="hover:text-heading">Pricing</Link>
+          <Link href="/contact" className="hover:text-heading">Contact</Link>
+          <Link href="/terms" className="hover:text-heading">Terms</Link>
+          <Link href="/privacy" className="hover:text-heading">Privacy</Link>
+          <Link href="/refunds" className="hover:text-heading">Refunds</Link>
           {signedIn ? <Link href="/app" className="hover:text-heading">Open dashboard</Link> : (
             <>
               <Link href="/login" className="hover:text-heading">Sign in</Link>

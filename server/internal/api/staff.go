@@ -298,7 +298,7 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO users (email, name, password_hash) VALUES ($1,$2,$3) RETURNING id`, inv.Email, name, h).Scan(&userID); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO users (email, name, password_hash, email_verified_at) VALUES ($1,$2,$3, now()) RETURNING id`, inv.Email, name, h).Scan(&userID); err != nil {
 			return err
 		}
 	case err != nil:
@@ -307,6 +307,10 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) error {
 		// An existing account proves it's them with their password.
 		if !checkPassword(hash, b.Password) {
 			return invalid("password", "That password doesn't match your Restrodine account.")
+		}
+		// The invite went to this address, so opening it proves they own it.
+		if _, err := tx.Exec(ctx, `UPDATE users SET email_verified_at=coalesce(email_verified_at, now()) WHERE id=$1`, userID); err != nil {
+			return err
 		}
 	}
 	tag, err := tx.Exec(ctx, `UPDATE invites SET accepted_at=now() WHERE id=$1 AND accepted_at IS NULL`, inv.ID)

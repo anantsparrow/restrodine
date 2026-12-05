@@ -20,6 +20,13 @@ type Config struct {
 	AppSecret    string
 	MediaDir     string
 
+	RedisURL string
+	// TurnstileSiteKey/Secret: Cloudflare Turnstile on sign-up, forgot password and online booking.
+	TurnstileSiteKey string
+	TurnstileSecret  string
+	// AdminRequire2FA makes platform admins turn on two-step sign-in (default on in production).
+	AdminRequire2FA bool
+
 	StripeSecret          string
 	StripeWebhookSecret   string
 	RazorpayKeyID         string
@@ -40,6 +47,10 @@ func Load() *Config {
 		DomainTarget:          get("CUSTOM_DOMAIN_TARGET", "domains.restrodine.com"),
 		AppSecret:             get("APP_SECRET", ""),
 		MediaDir:              get("MEDIA_DIR", "data/media"),
+		RedisURL:              get("REDIS_URL", ""),
+		TurnstileSiteKey:      get("TURNSTILE_SITE_KEY", ""),
+		TurnstileSecret:       get("TURNSTILE_SECRET", ""),
+		AdminRequire2FA:       get("ADMIN_REQUIRE_2FA", map[bool]string{true: "true", false: "false"}[get("APP_ENV", "development") == "production"]) == "true",
 		StripeSecret:          get("STRIPE_SECRET_KEY", ""),
 		StripeWebhookSecret:   get("STRIPE_WEBHOOK_SECRET", ""),
 		RazorpayKeyID:         get("RAZORPAY_KEY_ID", ""),
@@ -86,4 +97,23 @@ func loadDotEnv() {
 		}
 		dir = parent
 	}
+}
+
+// MissingForProduction lists settings production can't run without.
+func (c *Config) MissingForProduction() []string {
+	var m []string
+	if len(c.AppSecret) < 32 {
+		m = append(m, "APP_SECRET (32+ random characters)")
+	}
+	need := map[string]string{"REDIS_URL": c.RedisURL, "TURNSTILE_SITE_KEY": c.TurnstileSiteKey, "TURNSTILE_SECRET": c.TurnstileSecret,
+		"SMTP_HOST": os.Getenv("SMTP_HOST"), "MAIL_FROM": os.Getenv("MAIL_FROM")}
+	for _, k := range []string{"REDIS_URL", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET", "SMTP_HOST", "MAIL_FROM"} {
+		if need[k] == "" {
+			m = append(m, k)
+		}
+	}
+	if strings.HasPrefix(c.WebURL, "http://") {
+		m = append(m, "WEB_URL (https)")
+	}
+	return m
 }

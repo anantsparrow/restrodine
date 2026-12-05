@@ -350,5 +350,5 @@ func (s *Server) publicConfig(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return ok(w, map[string]any{"platformName": st.PlatformName, "supportEmail": st.SupportEmail, "signupsOpen": st.SignupsOpen,
-		"defaultCountry": st.DefaultCountry, "defaultCurrency": st.DefaultCurrency, "defaultTimezone": st.DefaultTimezone, "currencies": currencyList()})
+		"defaultCountry": st.DefaultCountry, "defaultCurrency": st.DefaultCurrency, "defaultTimezone": st.DefaultTimezone, "currencies": currencyList(), "turnstileSiteKey": s.Cfg.TurnstileSiteKey})
 }

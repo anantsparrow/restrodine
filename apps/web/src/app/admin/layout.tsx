@@ -1,6 +1,6 @@
 "use client";
 import { AppShell, useMe, type NavGroup, type NavItem } from "@/components/app-shell";
-import { IconCard, IconChart, IconGear, IconLayers, IconStore } from "@/components/icons";
+import { IconCard, IconChart, IconGear, IconLayers, IconLock, IconStore } from "@/components/icons";
 import { Empty, Skeleton } from "@/components/ui";
 
 const GROUPS: NavGroup[] = [
@@ -14,7 +14,7 @@ const GROUPS: NavGroup[] = [
     ],
   },
 ];
-const BOTTOM: NavItem[] = [{ href: "/admin/settings", label: "Settings", Icon: IconGear }];
+const BOTTOM: NavItem[] = [{ href: "/security", label: "Two-step sign-in", Icon: IconLock }, { href: "/admin/settings", label: "Settings", Icon: IconGear }];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (

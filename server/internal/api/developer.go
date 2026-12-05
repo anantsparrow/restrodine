@@ -83,7 +83,7 @@ func (s *Server) requireAPIKey(scope, perm, feature string, fn handler) handler 
 		if err != nil {
 			return err
 		}
-		if !s.limiter.allow("apikey:"+k.ID, 600, time.Minute) {
+		if !s.allow("apikey:"+k.ID, 600, time.Minute) {
 			w.Header().Set("Retry-After", "60")
 			return Err(429, "rate_limited", "Too many requests with this key. The limit is 600 a minute.")
 		}

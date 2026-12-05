@@ -79,7 +79,7 @@ func main() {
 		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(pw), 12)
 		fail(err)
-		_, err = pool.Exec(ctx, `INSERT INTO users (email, name, password_hash, is_superadmin) VALUES ($1,$2,$3,true)`, email, name, string(hash))
+		_, err = pool.Exec(ctx, `INSERT INTO users (email, name, password_hash, is_superadmin, email_verified_at) VALUES ($1,$2,$3,true, now())`, email, name, string(hash))
 		fail(err)
 		fmt.Println("created platform admin", email)
 	default:

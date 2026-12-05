@@ -155,6 +155,9 @@ type tenantOpts struct {
 func (s *Server) requireTenant(o tenantOpts, fn handler) handler {
 	return s.requireUser(func(w http.ResponseWriter, r *http.Request) error {
 		sess := sessionOf(r)
+		if !userOf(r).EmailVerified {
+			return Err(403, "email_unverified", "Confirm your email address first. We sent you a link.")
+		}
 		if sess.RestaurantID == nil {
 			return Err(409, "no_restaurant", "You're not working in a restaurant yet. Choose one or create one.")
 		}

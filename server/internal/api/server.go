@@ -23,6 +23,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"restrodine/server/internal/billing"
 	"restrodine/server/internal/config"
@@ -34,12 +35,20 @@ type Server struct {
 	Stripe   *billing.Stripe
 	Razorpay *billing.Razorpay
 	Mail     Mailer
+	Redis    *redis.Client
 	limiter  *limiter
 	hub      *Hub
 }
 
 func New(cfg *config.Config, db *pgxpool.Pool) *Server {
 	s := &Server{Cfg: cfg, DB: db, limiter: newLimiter(), Mail: mailerFromEnv(), hub: newHub()}
+	if cfg.RedisURL != "" {
+		if opt, err := redis.ParseURL(cfg.RedisURL); err == nil {
+			s.Redis = redis.NewClient(opt)
+		} else {
+			log.Printf("REDIS_URL is not valid, rate limits are kept in memory: %v", err)
+		}
+	}
 	if cfg.StripeSecret != "" {
 		s.Stripe = &billing.Stripe{Secret: cfg.StripeSecret, WebhookSecret: cfg.StripeWebhookSecret}
 	}
@@ -186,7 +195,7 @@ func (s *Server) audit(ctx context.Context, restaurantID, userID *string, ip, ac
 
 // ---------------------------------------------------------------- rate limiting
 
-// limiter is a fixed-window counter in memory. Good enough for one API process; move to Redis when we run several.
+// limiter is a fixed-window counter in memory, used in development and when Redis can't be reached.
 type limiter struct {
 	mu sync.Mutex
 	m  map[string]*window
@@ -225,9 +234,35 @@ func (l *limiter) allow(key string, max int, period time.Duration) bool {
 	return w.n <= max
 }
 
+// One fixed window per key in Redis, shared by every API process.
+var incrScript = redis.NewScript(`local n = redis.call('INCR', KEYS[1]) if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end return n`)
+
 func (s *Server) rateLimit(key string, max int, period time.Duration) error {
-	if !s.limiter.allow(key, max, period) {
-		return Err(429, "rate_limited", fmt.Sprintf("Too many attempts. Wait %d minutes and try again.", int(period.Minutes())))
+	if !s.allow(key, max, period) {
+		mins := int(period.Minutes())
+		if mins < 1 {
+			mins = 1
+		}
+		return Err(429, "rate_limited", fmt.Sprintf("Too many attempts. Wait %d minutes and try again.", mins))
 	}
 	return nil
+}
+
+// allow counts one attempt for key against max per period, in Redis when it is configured.
+func (s *Server) allow(key string, max int, period time.Duration) bool {
+	allowed := false
+	if s.Redis != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		n, err := incrScript.Run(ctx, s.Redis, []string{"rd:rl:" + key}, period.Milliseconds()).Int()
+		cancel()
+		if err == nil {
+			allowed = n <= max
+		} else {
+			log.Printf("rate limit: redis unavailable, counting in memory: %v", err)
+			allowed = s.limiter.allow(key, max, period)
+		}
+	} else {
+		allowed = s.limiter.allow(key, max, period)
+	}
+	return allowed
 }
