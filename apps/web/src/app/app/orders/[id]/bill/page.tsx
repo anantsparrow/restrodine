@@ -2,7 +2,7 @@
 import { QR } from "@/components/qr";
 import { fmtPhone } from "@/components/guests";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type Bill, METHOD, pct } from "@/components/billing";
 import { IconPrint } from "@/components/icons";
 import { Banner, Button, Segmented, Skeleton } from "@/components/ui";
@@ -15,6 +15,8 @@ interface BillDoc {
   order: { number: number; type: string; status: string; table: string | null; customerName: string | null; customerPhone: string | null; cashier: string | null; createdAt: string;
     deliveryAddress?: string | null; deliveryLandmark?: string | null; driver?: string | null };
   items: Line[]; bill: Bill; currency: string; header: string; footer: string; payUrl?: string;
+  docType: string; duplicate: boolean;
+  gst: { gstin: string | null; legalName: string | null; fssai: string | null; scheme: string; sac: string | null; stateCode: string; state: string; customerGstin: string | null; customerCompany: string | null };
 }
 
 /** The guest's bill. Printing gives the order its bill number if it has none yet. */
@@ -23,7 +25,11 @@ export default function BillPrint() {
   const [doc, setDoc] = useState<BillDoc | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [paper, setPaper] = useState<"80" | "a4">("80");
+  // Opening this page is one print of the bill (the second onwards says DUPLICATE), so ask once even when React re-runs effects.
+  const asked = useRef("");
   useEffect(() => {
+    if (asked.current === id) return;
+    asked.current = id;
     api<BillDoc>(`/orders/${id}/bill`, { method: "POST" }).then(setDoc, (e) => setErr((e as Error).message));
     setPaper((localStorage.getItem("rd_bill_paper") as "80" | "a4") ?? "80");
   }, [id]);
@@ -53,9 +59,13 @@ export default function BillPrint() {
           <p className={`font-bold ${narrow ? "text-[15px]" : "text-xl"}`}>{re.name}</p>
           {re.address && <p>{re.address}</p>}
           {re.phone && <p>Tel {re.phone}</p>}
+          {doc.gst.legalName && doc.gst.legalName !== re.name && <p>{doc.gst.legalName}</p>}
           {re.taxId && <p>{taxLabel} {re.taxId}</p>}
+          {doc.gst.fssai && <p>FSSAI Lic. No. {doc.gst.fssai}</p>}
           {doc.header && <p className="mt-1 whitespace-pre-line">{doc.header}</p>}
-          <p className="mt-1.5 font-bold">{re.country === "IN" && re.taxId ? "TAX INVOICE" : "BILL"}</p>
+          <p className="mt-1.5 font-bold">{doc.docType}</p>
+          {doc.duplicate && <p className="font-bold">DUPLICATE COPY</p>}
+          {doc.gst.scheme === "composition" && re.country === "IN" && <p className="text-[11px]">Composition taxable person, not eligible to collect tax on supplies</p>}
         </header>
         <div className={dash} />
         <div className="grid grid-cols-2 gap-x-2">
@@ -65,6 +75,9 @@ export default function BillPrint() {
           {o.customerName && <span className="col-span-2">{o.deliveryAddress ? "Deliver to" : "Guest"} {o.customerName}{o.customerPhone ? ` · ${fmtPhone(o.customerPhone)}` : ""}</span>}
           {o.deliveryAddress && <span className="col-span-2">{o.deliveryAddress}{o.deliveryLandmark ? `, ${o.deliveryLandmark}` : ""}</span>}
           {o.driver && <span className="col-span-2">Driver {o.driver}</span>}
+          {doc.gst.customerGstin && (
+            <span className="col-span-2 mt-1">Billed to {doc.gst.customerCompany}<br />GSTIN {doc.gst.customerGstin}<br />Place of supply {doc.gst.state} ({doc.gst.stateCode})</span>
+          )}
         </div>
         <div className={dash} />
         <table className="w-full">
@@ -80,6 +93,7 @@ export default function BillPrint() {
             ))}
           </tbody>
         </table>
+        {doc.gst.sac && <p className="mt-1">SAC {doc.gst.sac} (restaurant service)</p>}
         <div className={dash} />
         <dl className="space-y-0.5">
           <Row k="Subtotal" v={m(b.subtotal)} />

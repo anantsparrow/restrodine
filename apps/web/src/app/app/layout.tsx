@@ -40,6 +40,8 @@ const GROUPS: NavGroup[] = [
       { href: "/app/inventory", label: "Inventory", Icon: IconLayers, show: (me) => can(me, "inventory.view") && has(me, "inventory") },
       { href: "/app/reports", label: "Reports", Icon: IconChart, show: (me) => can(me, "reports.view") && has(me, "reports") },
       { href: "/app/taxes", label: "Taxes and bills", Icon: IconPercent, show: (me) => can(me, "settings.manage") },
+      { href: "/app/gst", label: "GST and invoices", Icon: IconReceipt, show: (me) => can(me, "settings.manage") && me.restaurant?.country === "IN" },
+      { href: "/app/accounting", label: "GST returns and Tally", Icon: IconBook, show: (me) => can(me, "reports.view") && has(me, "accounting_export") },
     ],
   },
   {

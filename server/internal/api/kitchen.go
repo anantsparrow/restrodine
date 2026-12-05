@@ -635,8 +635,13 @@ func (s *Server) voidItem(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback(ctx)
 	var orderID, name string
-	if err := tx.QueryRow(ctx, `SELECT i.order_id, i.name FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.id::text=$1 AND o.restaurant_id=$2 AND i.voided_at IS NULL`, r.PathValue("id"), t.RestaurantID).Scan(&orderID, &name); err != nil {
+	var sent, billed bool
+	if err := tx.QueryRow(ctx, `SELECT i.order_id, i.name, i.kot_id IS NOT NULL, o.bill_no IS NOT NULL FROM order_items i JOIN orders o ON o.id=i.order_id WHERE i.id::text=$1 AND o.restaurant_id=$2 AND i.voided_at IS NULL`, r.PathValue("id"), t.RestaurantID).Scan(&orderID, &name, &sent, &billed); err != nil {
 		return notFound("That item")
+	}
+	// Taking back something the kitchen is cooking, or that is on a printed bill, is a manager's call.
+	if (sent || billed) && !t.Can("orders.cancel") {
+		return errNeedsManager
 	}
 	branch, status, payment, err := s.orderInTenant(ctx, tx, t, orderID, true)
 	if err != nil {

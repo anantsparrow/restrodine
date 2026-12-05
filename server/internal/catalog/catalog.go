@@ -71,7 +71,8 @@ type Permission struct {
 
 var Permissions = []Permission{
 	{"orders.view", "See orders", "Orders"},
-	{"orders.manage", "Take, edit and cancel orders", "Orders"},
+	{"orders.manage", "Take and edit orders", "Orders"},
+	{"orders.cancel", "Cancel orders, remove items sent to the kitchen, void payments and refunds, change printed bills", "Orders"},
 	{"pos.use", "Use the POS", "Orders"},
 	{"payments.take", "Take payments and print bills", "Orders"},
 	{"discounts.give", "Give discounts", "Orders"},
@@ -101,7 +102,7 @@ var DefaultRoles = []struct {
 	Name  string
 	Perms []string
 }{
-	{"Manager", []string{"orders.view", "orders.manage", "pos.use", "payments.take", "discounts.give", "kitchen.view", "menu.view", "menu.manage", "tables.manage", "reservations.manage", "delivery.manage", "customers.view", "customers.manage", "reports.view", "cash.manage", "expenses.manage", "staff.manage", "inventory.view", "inventory.manage", "shifts.manage"}},
+	{"Manager", []string{"orders.view", "orders.manage", "orders.cancel", "pos.use", "payments.take", "discounts.give", "kitchen.view", "menu.view", "menu.manage", "tables.manage", "reservations.manage", "delivery.manage", "customers.view", "customers.manage", "reports.view", "cash.manage", "expenses.manage", "staff.manage", "inventory.view", "inventory.manage", "shifts.manage"}},
 	{"Cashier", []string{"orders.view", "orders.manage", "pos.use", "payments.take", "menu.view", "delivery.manage", "customers.view", "cash.manage"}},
 	{"Waiter", []string{"orders.view", "orders.manage", "menu.view", "reservations.manage", "customers.view"}},
 	{"Chef", []string{"orders.view", "kitchen.view", "menu.view", "inventory.view"}},

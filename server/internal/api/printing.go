@@ -116,25 +116,40 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 	if p := str(re["phone"]); p != "" {
 		e.line("Phone " + p)
 	}
+	gst := doc["gst"].(map[string]any)
+	india := str(re["country"]) == "IN"
+	if l := str(gst["legalName"]); l != "" && l != str(re["name"]) {
+		e.wrapped(l, width)
+	}
 	if t := str(re["taxId"]); t != "" {
 		label := "Tax ID "
-		if str(re["country"]) == "IN" {
+		if india {
 			label = "GSTIN "
 		}
 		e.line(label + t)
 	}
+	if f := str(gst["fssai"]); f != "" {
+		e.line("FSSAI Lic. No. " + f)
+	}
 	if h := doc["header"].(string); h != "" {
 		e.wrapped(h, width)
 	}
-	e.bold(true)
-	if t := str(re["taxId"]); t != "" && str(re["country"]) == "IN" {
-		e.line("TAX INVOICE")
-	} else {
-		e.line("BILL")
+	e.bold(true).line(doc["docType"].(string))
+	if doc["duplicate"].(bool) {
+		e.line("DUPLICATE COPY")
 	}
-	e.bold(false).align(0).rule('-')
+	e.bold(false)
+	if india && gst["scheme"] == "composition" {
+		e.wrapped("Composition taxable person, not eligible to collect tax on supplies", width)
+	}
+	e.align(0).rule('-')
 	if bill.BillNo != nil {
 		e.pair("Bill "+*bill.BillNo, "")
+	}
+	if c := str(gst["customerGstin"]); c != "" {
+		e.wrapped("Billed to: "+str(gst["customerCompany"]), width)
+		e.line("Buyer GSTIN " + c)
+		e.line("Place of supply: " + str(gst["state"]) + " (" + str(gst["stateCode"]) + ")")
 	}
 	when := o["createdAt"].(time.Time)
 	if bill.BilledAt != nil {
@@ -179,6 +194,9 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		}
 	}
 	e.rule('-')
+	if sac := str(gst["sac"]); sac != "" {
+		e.line("SAC " + sac + " (restaurant service)")
+	}
 	e.pair("Subtotal", m(bill.Subtotal))
 	if bill.DiscountAmount > 0 {
 		label := "Discount"
@@ -294,6 +312,9 @@ func (s *Server) printOrderBill(w http.ResponseWriter, r *http.Request) error {
 		return Err(409, "cancelled", "A cancelled order has no bill.")
 	}
 	if _, err := assignBill(ctx, tx, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE orders SET bill_prints = bill_prints + 1 WHERE id::text=$1`, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

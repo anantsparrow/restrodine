@@ -211,6 +211,13 @@ func (s *Server) setOrderStatus(w http.ResponseWriter, r *http.Request) error {
 	if b.Status == "cancelled" && paid > 0 {
 		return Err(409, "has_payments", "Refund or void the payments on this order before cancelling it.")
 	}
+	if b.Status == "cancelled" && !t.Can("orders.cancel") {
+		if committed, err := orderCommitted(ctx, tx, id); err != nil {
+			return err
+		} else if committed {
+			return errNeedsManager
+		}
+	}
 	tag, err := tx.Exec(ctx, `UPDATE orders SET status=$3, completed_at = CASE WHEN $3='completed' THEN now() ELSE completed_at END, awaiting_payment = CASE WHEN $2='placed' THEN false ELSE awaiting_payment END,
 		cancel_reason=CASE WHEN $3='cancelled' THEN $4 ELSE cancel_reason END, updated_at=now() WHERE id::text=$1 AND status=$2`, id, cur, b.Status, truncate(reason, 200))
 	if err != nil {
@@ -267,4 +274,14 @@ func (s *Server) resolveRequest(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.notify(r.Context(), Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "waiter", ID: r.PathValue("id")})
 	return ok(w, map[string]any{"ok": true})
+}
+
+// errNeedsManager is returned when a staff member without orders.cancel tries to undo work the kitchen or the guest has seen.
+var errNeedsManager = Err(403, "needs_manager", "Ask a manager. Once the kitchen has the ticket or the bill is printed, only a manager can cancel or change it.")
+
+// orderCommitted is true once the kitchen has a ticket for the order or its bill has a number.
+func orderCommitted(ctx context.Context, q dbtx, orderID string) (bool, error) {
+	var c bool
+	err := q.QueryRow(ctx, `SELECT o.bill_no IS NOT NULL OR EXISTS (SELECT 1 FROM kots k WHERE k.order_id=o.id) FROM orders o WHERE o.id::text=$1`, orderID).Scan(&c)
+	return c, err
 }

@@ -15,6 +15,8 @@ export interface Bill {
   taxes: TaxLine[]; taxTotal: number; rounding: number; total: number; paid: number; balance: number; payments: Payment[];
   /** Set when the guest on the order can pay with loyalty points. maxPoints is 0 when this bill can't take any more. */
   loyalty?: { customer: string; points: number; pointValue: number; minRedeem: number; maxPoints: number } | null;
+  /** A business guest's GST registration: the bill becomes a B2B tax invoice. */
+  customerGstin?: string | null; customerCompany?: string | null;
 }
 
 export const METHOD: Record<string, string> = { cash: "Cash", card: "Card", upi: "UPI", online: "Online", other: "Other", split: "Split", points: "Points" };
@@ -289,6 +291,43 @@ export function VoidPaymentDialog({ payment, currency, onClose, onDone }: { paym
       <p className="mb-4 text-sm text-muted">Use this for a payment entered by mistake. The amount goes back to due, and the void is recorded with your name.</p>
       <Field id="void-pay-reason" label="Reason" error={err.field("reason")}><Input id="void-pay-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} /></Field>
       {err.general && <div className="mt-3"><Banner tone="bad">{err.general}</Banner></div>}
+    </Dialog>
+  );
+}
+
+/** A business guest's GSTIN on the bill, so they can claim input credit. The bill prints as a B2B tax invoice. */
+export function GstinDialog({ orderId, bill, onClose, onDone }: { orderId: string; bill: Bill; onClose: () => void; onDone: (b: Bill) => void }) {
+  const [gstin, setGstin] = useState(bill.customerGstin ?? "");
+  const [company, setCompany] = useState(bill.customerCompany ?? "");
+  const [busy, setBusy] = useState(false);
+  const err = useFormError();
+  async function save(clear = false) {
+    err.clear();
+    setBusy(true);
+    try {
+      const r = await api<{ bill: Bill }>(`/orders/${orderId}/gst`, { method: "POST", body: clear ? { gstin: "", company: "" } : { gstin, company } });
+      onDone(r.bill);
+    } catch (e) {
+      err.set(e);
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onClose={onClose} title="Business GSTIN" width={440} footer={<>
+      {bill.customerGstin && <Button variant="ghost" className="mr-auto" onClick={() => void save(true)}>Remove</Button>}
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" busy={busy} onClick={() => void save()}>Save</Button>
+    </>}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">For a guest billing to their company. Their GSTIN and name print on the bill, and it goes into GSTR-1 as a B2B invoice.</p>
+        <Field id="cust-gstin" label="GSTIN" error={err.field("gstin")}>
+          <Input id="cust-gstin" value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} maxLength={15} className="font-mono uppercase" autoFocus invalid={!!err.field("gstin")} placeholder="15 characters" />
+        </Field>
+        <Field id="cust-company" label="Business name" hint="As on their GST registration." error={err.field("company")}>
+          <Input id="cust-company" value={company} onChange={(e) => setCompany(e.target.value)} maxLength={120} invalid={!!err.field("company")} />
+        </Field>
+        {err.general && <Banner tone="bad">{err.general}</Banner>}
+      </div>
     </Dialog>
   );
 }

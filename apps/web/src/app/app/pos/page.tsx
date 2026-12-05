@@ -17,7 +17,7 @@ import { type OfflineBilling, offlineBill } from "@/lib/bill-math";
 import { cachedPos, cachePos, discardOffline, newRef, nextLocalNo, type OfflineOrder, printOfflineReceipt, readOutbox, saveOffline, useOffline } from "@/lib/offline";
 import { money } from "@/lib/format";
 import { type Category, type Group, type MenuItem, fromPrice, groupRule } from "@/lib/menu";
-import { type Bill, BillSummary, DiscountDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
+import { type Bill, BillSummary, DiscountDialog, GstinDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
 import { DELIVERY_STATUS, KOT_STATUS, type Kot, type Order, ORDER_STATUS, minsSince, sentSound, sinceLabel, useLive, useNow } from "@/lib/orders";
 
 interface OpenOrder { id: string; tableId: string | null; number: number; type: string; status: string; customerName: string | null; total: number; paymentStatus: string; source: string; createdAt: string }
@@ -81,7 +81,7 @@ function Pos() {
   const canDeliver = feats.includes("delivery");
   const display = feats.includes("customer_display");
   const tills = data.terminals.filter((x) => x.isActive && x.branchId === data.branchId);
-  if (target) return <Ticket data={data} offline={offline} till={till ?? ""} target={target} setTarget={setTarget} onClose={close} reloadFloor={reload} canVoid={can(me, "orders.manage")} canPay={can(me, "payments.take")} canDiscount={can(me, "discounts.give")} canCash={can(me, "cash.manage")} display={display} customers={feats.includes("customers") && can(me, "customers.view")} />;
+  if (target) return <Ticket data={data} offline={offline} till={till ?? ""} target={target} setTarget={setTarget} onClose={close} reloadFloor={reload} canVoid={can(me, "orders.manage")} canPay={can(me, "payments.take")} canDiscount={can(me, "discounts.give")} canCash={can(me, "cash.manage")} canCancel={can(me, "orders.cancel")} india={me?.restaurant?.country === "IN"} display={display} customers={feats.includes("customers") && can(me, "customers.view")} />;
 
   const openByTable = new Map<string, OpenOrder[]>();
   for (const o of data.open) if (o.tableId) openByTable.set(o.tableId, [...(openByTable.get(o.tableId) ?? []), o]);
@@ -188,13 +188,13 @@ function Pos() {
 
 /* ---------------------------------------------------------------- the ticket screen */
 
-function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, canVoid, canPay, canDiscount, canCash, display, customers }: { data: PosData; offline: boolean; till: string; target: Target; setTarget: (t: Target) => void; onClose: () => void; reloadFloor: () => Promise<void> | void; canVoid: boolean; canPay: boolean; canDiscount: boolean; canCash: boolean; display: boolean; customers: boolean }) {
+function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, canVoid, canPay, canDiscount, canCash, canCancel, india, display, customers }: { data: PosData; offline: boolean; till: string; target: Target; setTarget: (t: Target) => void; onClose: () => void; reloadFloor: () => Promise<void> | void; canVoid: boolean; canPay: boolean; canDiscount: boolean; canCash: boolean; canCancel: boolean; india: boolean; display: boolean; customers: boolean }) {
   const { me } = useMe();
   const cur = data.currency;
   const toast = useToast();
   const now = useNow();
   const [order, setOrder] = useState<{ order: Order; kots: Kot[]; bill: Bill } | null>(null);
-  const [dialog, setDialog] = useState<null | "pay" | "discount" | "refund">(null);
+  const [dialog, setDialog] = useState<null | "pay" | "discount" | "refund" | "gstin">(null);
   const [voidPay, setVoidPay] = useState<Payment | null>(null);
   const [change, setChange] = useState(0);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -623,7 +623,8 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
               </div>
               <div className="flex gap-2">
                 <Button className="flex-1" onClick={() => void printBill(o.id).then((m) => toast(m))}><IconPrint />Print bill</Button>
-                {canDiscount && bill.paid === 0 && <Button className="flex-1" onClick={() => setDialog("discount")}>{bill.discountKind ? "Edit discount" : "Discount"}</Button>}
+                {canDiscount && bill.paid === 0 && (!bill.billNo || canCancel) && <Button className="flex-1" onClick={() => setDialog("discount")}>{bill.discountKind ? "Edit discount" : "Discount"}</Button>}
+                {india && canPay && (!bill.billNo || canCancel) && <Button className="flex-1" onClick={() => setDialog("gstin")} title={bill.customerGstin ?? "Add a business guest's GSTIN"}>{bill.customerGstin ? "GSTIN added" : "GSTIN"}</Button>}
                 {canPay && bill.balance > 0 && (o.status === "placed" || o.status === "ready") && <Button className="flex-1" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment</Button>}
               </div>
             </div>
@@ -633,7 +634,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
               {o!.status === "completed" && (
                 <div className="flex gap-2">
                   <Button className="flex-1" onClick={() => void printBill(o!.id).then((m) => toast(m))}><IconPrint />Reprint bill</Button>
-                  {canCash && bill.paid > 0 && <Button className="flex-1" onClick={() => setDialog("refund")}>Refund</Button>}
+                  {canCash && canCancel && bill.paid > 0 && <Button className="flex-1" onClick={() => setDialog("refund")}>Refund</Button>}
                 </div>
               )}
             </div>
@@ -645,6 +646,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
       {dialog === "pay" && o && bill && <PaymentDialog orderId={o.id} bill={bill} currency={cur} registerOpen={data.registerOpen} terminalId={till} onClose={() => setDialog(null)}
         onDone={(b, ch) => { setDialog(null); setChange(ch); billChanged(b); toast(b.balance <= 0 ? (ch > 0 ? `Paid. Give ${money(ch, cur, { exact: true })} change.` : "Paid in full") : `Part paid. ${money(b.balance, cur, { exact: true })} still due.`); }} />}
       {dialog === "discount" && o && bill && <DiscountDialog orderId={o.id} bill={bill} currency={cur} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Discount updated"); }} />}
+      {dialog === "gstin" && o && bill && <GstinDialog orderId={o.id} bill={bill} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast(b.customerGstin ? "GSTIN added to the bill" : "GSTIN removed"); }} />}
       {dialog === "refund" && o && bill && <RefundDialog orderId={o.id} bill={bill} currency={cur} terminalId={till} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Refund recorded"); }} />}
       {voidPay && <VoidPaymentDialog payment={voidPay} currency={cur} onClose={() => setVoidPay(null)} onDone={(b) => { setVoidPay(null); billChanged(b); toast("Payment voided"); }} />}
       <Dialog open={keysHelp} onClose={() => setKeysHelp(false)} title="Keyboard shortcuts" width={440} footer={<Button variant="primary" onClick={() => setKeysHelp(false)}>Got it</Button>}>

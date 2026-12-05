@@ -97,6 +97,14 @@ func (s *Server) updateRestaurant(w http.ResponseWriter, r *http.Request) error 
 	if len(trim(b.TaxID)) > 40 {
 		return invalid("taxId", "Keep the tax number under 40 characters.")
 	}
+	taxID := trim(b.TaxID)
+	if (t.Country == "IN" || strings.ToUpper(trim(b.Country)) == "IN") && taxID != "" {
+		g, err := checkGSTIN("taxId", taxID)
+		if err != nil {
+			return err
+		}
+		taxID = g
+	}
 	country, currency, tz := t.Country, t.Currency, t.Timezone
 	if v := strings.ToUpper(trim(b.Country)); v != "" {
 		if !countryRe.MatchString(v) {
@@ -117,7 +125,7 @@ func (s *Server) updateRestaurant(w http.ResponseWriter, r *http.Request) error 
 		tz = v
 	}
 	_, err := s.DB.Exec(r.Context(), `UPDATE restaurants SET name=$2, email=$3, phone=$4, address=$5, country=$6, currency=$7, timezone=$8, tax_id=$9 WHERE id=$1`,
-		t.RestaurantID, name, email, nullable(trim(b.Phone)), nullable(trim(b.Address)), country, currency, tz, nullable(trim(b.TaxID)))
+		t.RestaurantID, name, email, nullable(trim(b.Phone)), nullable(trim(b.Address)), country, currency, tz, nullable(taxID))
 	if err != nil {
 		return err
 	}

@@ -369,13 +369,28 @@ func assignBill(ctx context.Context, q dbtx, orderID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	series := billSeries(localNow(tz), bs.FYStartMonth)
+	// The seller is the branch's own GST registration when it has one, else the restaurant's.
+	var branchID, scheme string
+	var branchGSTIN, branchPrefix, restGSTIN *string
+	if err := q.QueryRow(ctx, `SELECT b.id, b.gstin, b.bill_prefix, re.tax_id, re.gst_scheme FROM orders o JOIN branches b ON b.id=o.branch_id JOIN restaurants re ON re.id=o.restaurant_id WHERE o.id::text=$1`, orderID).
+		Scan(&branchID, &branchGSTIN, &branchPrefix, &restGSTIN, &scheme); err != nil {
+		return "", err
+	}
+	fy := billSeries(localNow(tz), bs.FYStartMonth)
+	series, prefix, seller := fy, bs.BillPrefix, restGSTIN
+	if branchGSTIN != nil {
+		// A separate registration keeps its own numbering, from 1 each financial year.
+		series, seller = fy+"@"+branchID, branchGSTIN
+		if branchPrefix != nil {
+			prefix = *branchPrefix
+		}
+	}
 	var n int
 	if err := q.QueryRow(ctx, `INSERT INTO bill_counters (restaurant_id, series, n) VALUES ($1,$2,1) ON CONFLICT (restaurant_id, series) DO UPDATE SET n = bill_counters.n + 1 RETURNING n`, rid, series).Scan(&n); err != nil {
 		return "", err
 	}
-	no := fmt.Sprintf("%s%s/%05d", bs.BillPrefix, series, n)
-	_, err = q.Exec(ctx, `UPDATE orders SET bill_no=$2, billed_at=now() WHERE id::text=$1`, orderID, no)
+	no := fmt.Sprintf("%s%s/%05d", prefix, fy, n)
+	_, err = q.Exec(ctx, `UPDATE orders SET bill_no=$2, billed_at=now(), seller_gstin=$3, gst_scheme=$4 WHERE id::text=$1`, orderID, no, seller, scheme)
 	return no, err
 }
 
@@ -427,6 +442,8 @@ type billOut struct {
 	Balance        int64        `json:"balance"`
 	Payments       []paymentOut `json:"payments"`
 	Loyalty        *billLoyalty `json:"loyalty"` // set when the guest on the order can pay with points
+	CustomerGSTIN  *string      `json:"customerGstin"`
+	CustomerCo     *string      `json:"customerCompany"`
 }
 
 // billLoyalty is what the payment screen needs to offer points: how many the guest has and how many this bill can take now.
@@ -441,9 +458,9 @@ type billLoyalty struct {
 func loadBill(ctx context.Context, q dbtx, orderID string) (*billOut, error) {
 	b := &billOut{Taxes: []taxLine{}, Payments: []paymentOut{}}
 	var rid, typ string
-	if err := q.QueryRow(ctx, `SELECT restaurant_id, type, bill_no, billed_at, subtotal, discount_kind, discount_value, discount_amount, discount_reason, service_charge, tax_inclusive, tax_total, rounding, total, paid_amount, delivery_fee
+	if err := q.QueryRow(ctx, `SELECT restaurant_id, type, bill_no, billed_at, subtotal, discount_kind, discount_value, discount_amount, discount_reason, service_charge, tax_inclusive, tax_total, rounding, total, paid_amount, delivery_fee, customer_gstin, customer_company
 		FROM orders WHERE id::text=$1`, orderID).Scan(&rid, &typ, &b.BillNo, &b.BilledAt, &b.Subtotal, &b.DiscountKind, &b.DiscountValue, &b.DiscountAmount, &b.DiscountReason,
-		&b.ServiceCharge, &b.TaxInclusive, &b.TaxTotal, &b.Rounding, &b.Total, &b.Paid, &b.DeliveryFee); err != nil {
+		&b.ServiceCharge, &b.TaxInclusive, &b.TaxTotal, &b.Rounding, &b.Total, &b.Paid, &b.DeliveryFee, &b.CustomerGSTIN, &b.CustomerCo); err != nil {
 		return nil, err
 	}
 	b.Balance = b.Total - b.Paid
@@ -538,6 +555,9 @@ func (s *Server) printBill(w http.ResponseWriter, r *http.Request) error {
 	if _, err := assignBill(ctx, tx, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `UPDATE orders SET bill_prints = bill_prints + 1 WHERE id::text=$1`, id); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -577,6 +597,16 @@ func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string)
 		BranchAddress, BranchPhone   *string
 		Currency, Country, Timezone  string
 	}
+	var g struct {
+		Legal, BranchLegal, FSSAI, BranchFSSAI, BranchGSTIN, SellerGSTIN, Scheme, CustGSTIN, CustCompany *string
+		RestScheme                                                                                     string
+		Prints                                                                                         int
+	}
+	if err := s.DB.QueryRow(ctx, `SELECT re.legal_name, b.legal_name, re.fssai, b.fssai, b.gstin, o.seller_gstin, o.gst_scheme, o.customer_gstin, o.customer_company, re.gst_scheme, o.bill_prints
+		FROM orders o JOIN restaurants re ON re.id=o.restaurant_id JOIN branches b ON b.id=o.branch_id WHERE o.id::text=$1`, orderID).
+		Scan(&g.Legal, &g.BranchLegal, &g.FSSAI, &g.BranchFSSAI, &g.BranchGSTIN, &g.SellerGSTIN, &g.Scheme, &g.CustGSTIN, &g.CustCompany, &g.RestScheme, &g.Prints); err != nil {
+		return nil, err
+	}
 	if err := s.DB.QueryRow(ctx, `SELECT o.number, o.type, o.status, o.table_name, o.customer_name, o.customer_phone, u.name, o.created_at,
 			o.delivery_address, o.delivery_landmark, (SELECT d.name FROM drivers d WHERE d.id=o.driver_id), re.name, re.address, re.phone, re.tax_id, re.email, b.name, b.address, b.phone, re.currency, re.country, re.timezone
 		FROM orders o JOIN restaurants re ON re.id=o.restaurant_id JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.created_by
@@ -592,8 +622,40 @@ func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string)
 	if phone == nil {
 		phone = re.Phone
 	}
+	// A numbered bill shows the registration it was issued under; an open one shows today's.
+	gstin := g.SellerGSTIN
+	if bill.BillNo == nil {
+		gstin = re.TaxID
+		if g.BranchGSTIN != nil {
+			gstin = g.BranchGSTIN
+		}
+	}
+	scheme := g.RestScheme
+	if g.Scheme != nil {
+		scheme = *g.Scheme
+	}
+	legal, fssai := g.Legal, g.FSSAI
+	if g.BranchGSTIN != nil && g.BranchLegal != nil {
+		legal = g.BranchLegal
+	}
+	if g.BranchFSSAI != nil {
+		fssai = g.BranchFSSAI
+	}
+	stateCode, stateName := stateOf(gstin)
+	docType := "BILL"
+	if re.Country == "IN" && scheme == "composition" {
+		docType = "BILL OF SUPPLY"
+	} else if gstin != nil {
+		docType = "TAX INVOICE"
+	}
+	gst := map[string]any{"gstin": gstin, "legalName": legal, "fssai": fssai, "scheme": scheme, "sac": nil, "stateCode": stateCode, "state": stateName,
+		"customerGstin": g.CustGSTIN, "customerCompany": g.CustCompany}
+	if re.Country == "IN" && gstin != nil {
+		gst["sac"] = restaurantSAC
+	}
 	return map[string]any{
-		"restaurant": map[string]any{"name": re.Name, "branch": re.Branch, "address": address, "phone": phone, "taxId": re.TaxID, "country": re.Country, "timezone": re.Timezone},
+		"docType": docType, "gst": gst, "printCount": g.Prints, "duplicate": g.Prints > 1,
+		"restaurant": map[string]any{"name": re.Name, "branch": re.Branch, "address": address, "phone": phone, "taxId": gstin, "country": re.Country, "timezone": re.Timezone},
 		"order": map[string]any{"number": o.Number, "type": o.Type, "status": o.Status, "table": o.Table, "customerName": o.Customer, "customerPhone": o.Phone, "cashier": o.Cashier, "createdAt": o.CreatedAt,
 			"deliveryAddress": o.Address, "deliveryLandmark": o.Landmark, "driver": o.Driver},
 		"items": items, "bill": bill, "currency": re.Currency,
@@ -641,6 +703,15 @@ func (s *Server) setDiscount(w http.ResponseWriter, r *http.Request) error {
 	branch, status, _, err := s.orderInTenant(ctx, tx, t, id, true)
 	if err != nil {
 		return err
+	}
+	if !t.Can("orders.cancel") {
+		var billed bool
+		if err := tx.QueryRow(ctx, `SELECT bill_no IS NOT NULL FROM orders WHERE id::text=$1`, id).Scan(&billed); err != nil {
+			return err
+		}
+		if billed {
+			return Err(403, "needs_manager", "The bill is already printed. Ask a manager to change the discount.")
+		}
 	}
 	if status == "completed" || status == "cancelled" {
 		return Err(409, "closed", "This order is closed.")
@@ -887,10 +958,16 @@ func (s *Server) voidPayment(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback(ctx)
 	var orderID, method string
-	var voided, closedShift bool
-	if err := tx.QueryRow(ctx, `SELECT p.order_id, p.method, p.voided_at IS NOT NULL, coalesce(rs.closed_at IS NOT NULL, false) FROM order_payments p LEFT JOIN register_sessions rs ON rs.id=p.session_id
-		WHERE p.id::text=$1 AND p.restaurant_id=$2`, r.PathValue("id"), t.RestaurantID).Scan(&orderID, &method, &voided, &closedShift); err != nil {
+	var voided, closedShift, ownRecent bool
+	if err := tx.QueryRow(ctx, `SELECT p.order_id, p.method, p.voided_at IS NOT NULL, coalesce(rs.closed_at IS NOT NULL, false), p.created_by IS NOT DISTINCT FROM $3::uuid AND p.created_at > now() - interval '10 minutes'
+		FROM order_payments p LEFT JOIN register_sessions rs ON rs.id=p.session_id
+		WHERE p.id::text=$1 AND p.restaurant_id=$2`, r.PathValue("id"), t.RestaurantID, u.ID).Scan(&orderID, &method, &voided, &closedShift, &ownRecent); err != nil {
 		return notFound("That payment")
+	}
+	// A cashier may undo their own mistake (wrong method, wrong amount) for ten minutes. Anything else needs a manager,
+	// so money taken can't quietly disappear from the drawer.
+	if !ownRecent && !t.Can("orders.cancel") {
+		return Err(403, "needs_manager", "Ask a manager to void this payment. You can void your own payment within 10 minutes of taking it.")
 	}
 	branch, status, _, err := s.orderInTenant(ctx, tx, t, orderID, true)
 	if err != nil {
@@ -935,6 +1012,9 @@ func (s *Server) refund(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := decode(r, &b); err != nil {
 		return err
+	}
+	if !t.Can("orders.cancel") {
+		return Err(403, "needs_manager", "Ask a manager to give a refund.")
 	}
 	reason := strings.TrimSpace(b.Reason)
 	if !slices.Contains(payMethods, b.Method) && b.Method != "online" {
