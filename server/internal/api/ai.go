@@ -147,10 +147,11 @@ Copy what the menu says. Do not invent dishes, prices or sizes.
 - Fix obvious spelling and capitalisation in names ("PANEER TIKKA" becomes "Paneer Tikka"), but keep local dish names as written; do not translate them.
 - price is in the menu's currency, as a plain number (250, not "Rs. 250/-"). Use 0 when no price can be read.
 - When a dish has several prices (Half/Full, Small/Medium/Large, Regular/Large, 30ml/60ml), put each one in variants and set price to the lowest. Otherwise variants is empty.
+- Name sizes as the menu does. When a dish shows two prices without labels, reuse the labels other dishes in the same section use (often Half and Full); with no labels anywhere, use Half and Full for curries, dals and tandoori dishes, and Regular and Large otherwise. Never name sizes "Option 1".
 - diet: veg, non_veg, egg or vegan only when the menu shows it (a green or red dot, a section like "Non-Veg", or the dish is plainly meat, fish or egg). Otherwise unknown.
 - description: copy the menu's description if it has one, and set descriptionWritten to false.
-- currency is the ISO code you can see (INR, USD, AED...), or an empty string.
-- notes: one or two short sentences for the owner about anything you could not read or were unsure of, such as a blurred price. Empty when everything was clear.`
+- currency is the ISO code the prices are in: "Rs.", "Rs", "₹" and "/-" after a price mean INR; "$" alone means USD; "AED" or "Dhs" mean AED. Use an empty string only when nothing shows the currency.
+- notes: one or two short sentences for the owner about anything you could not read or were unsure of, such as a blurred price or a price shown as MRP. Do not mention the currency or missing veg marks. Empty when everything was clear.`
 
 const describeRule = `
 - When a dish has no description on the menu, write one: at most 14 words, plain and appetising, saying what is in it (for example "Crisp rice crepe with spiced potato, served with sambar and coconut chutney"). No marketing words like "delicious" or "mouth-watering", no emoji. Set descriptionWritten to true for these.`
@@ -269,7 +270,11 @@ func (s *Server) aiReadMenu(w http.ResponseWriter, r *http.Request) error {
 			if name == "" {
 				continue
 			}
-			o := itemOut{Name: name, Description: truncate(strings.TrimSpace(it.Description), 500), Price: minor(it.Price), Variants: []map[string]any{}, Written: it.Written && it.Description != ""}
+			desc := strings.TrimSpace(it.Description)
+			if it.Written {
+				desc = strings.TrimSuffix(desc, ".") // the menu's own lines have no full stop either
+			}
+			o := itemOut{Name: name, Description: truncate(desc, 500), Price: minor(it.Price), Variants: []map[string]any{}, Written: it.Written && it.Description != ""}
 			if diets[it.Diet] {
 				d := it.Diet
 				o.Diet = &d
