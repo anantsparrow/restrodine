@@ -59,7 +59,7 @@ func Load() *Config {
 		TurnstileSecret:       get("TURNSTILE_SECRET", ""),
 		AdminRequire2FA:       get("ADMIN_REQUIRE_2FA", map[bool]string{true: "true", false: "false"}[get("APP_ENV", "development") == "production"]) == "true",
 		AnthropicKey:          get("ANTHROPIC_API_KEY", ""),
-		AIModel:               get("AI_MODEL", "claude-opus-5-5"),
+		AIModel:               get("AI_MODEL", "claude-haiku-5-5"),
 		StripeSecret:          get("STRIPE_SECRET_KEY", ""),
 		StripeWebhookSecret:   get("STRIPE_WEBHOOK_SECRET", ""),
 		RazorpayKeyID:         get("RAZORPAY_KEY_ID", ""),

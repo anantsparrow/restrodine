@@ -34,7 +34,7 @@ func (s *Server) aiJSON(ctx context.Context, effort anthropic.BetaOutputConfigEf
 	if err != nil {
 		return err
 	}
-	msg, err := c.Beta.Messages.New(ctx, anthropic.BetaMessageNewParams{
+	params := anthropic.BetaMessageNewParams{
 		Model:     anthropic.Model(s.Cfg.AIModel),
 		MaxTokens: maxTokens,
 		System:    []anthropic.BetaTextBlockParam{{Text: system}},
@@ -43,10 +43,14 @@ func (s *Server) aiJSON(ctx context.Context, effort anthropic.BetaOutputConfigEf
 			Effort: effort,
 			Format: anthropic.BetaJSONOutputFormatParam{Schema: schema},
 		},
-		// If a safety check declines the request, the API retries it on a fallback model in the same call.
-		Fallbacks: anthropic.BetaFallbacksParamOfDefault(),
-		Betas:     []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01},
-	})
+	}
+	// Haiku has no server-side fallback (the API rejects or ignores it); larger models retry a declined
+	// request on a fallback model in the same call.
+	if !strings.Contains(s.Cfg.AIModel, "haiku") {
+		params.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
+		params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
+	}
+	msg, err := c.Beta.Messages.New(ctx, params)
 	if err != nil {
 		var apiErr *anthropic.Error
 		if errors.As(err, &apiErr) {
