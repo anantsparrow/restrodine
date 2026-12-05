@@ -63,7 +63,7 @@ func (s *Server) priceLines(ctx context.Context, restaurantID, branchID, tz stri
 		if l.Quantity < 1 || l.Quantity > 99 {
 			return nil, 0, invalid("items", "Choose a quantity from 1 to 99.")
 		}
-		p := pricedLine{ItemID: it.ID, Name: it.Name, Unit: it.Price, Quantity: l.Quantity, Modifiers: []map[string]any{}}
+		p := pricedLine{ItemID: it.ID, Name: it.Name, Unit: it.Price, Quantity: l.Quantity, Modifiers: []map[string]any{}, Packaging: it.Packaging}
 		if len(it.Variants) > 0 {
 			found := false
 			for _, v := range it.Variants {
@@ -429,6 +429,7 @@ func (s *Server) posCreateOrder(w http.ResponseWriter, r *http.Request) error {
 		Landmark      string     `json:"landmark"`
 		ClientRef     string     `json:"clientRef"` // a POS that made the order offline sends its own id
 		OfflineAt     *time.Time `json:"offlineAt"` // when it was taken on the device
+		Covers        *int       `json:"covers"`    // guests at the table
 	}
 	if err := decode(r, &b); err != nil {
 		return err
@@ -443,6 +444,9 @@ func (s *Server) posCreateOrder(w http.ResponseWriter, r *http.Request) error {
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+	}
+	if b.Covers != nil && (*b.Covers < 1 || *b.Covers > 500) {
+		b.Covers = nil
 	}
 	if b.OfflineAt != nil && (b.OfflineAt.After(time.Now().Add(5*time.Minute)) || b.OfflineAt.Before(time.Now().Add(-7*24*time.Hour))) {
 		b.OfflineAt = nil
@@ -519,10 +523,10 @@ func (s *Server) posCreateOrder(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if err := tx.QueryRow(ctx, `INSERT INTO orders (restaurant_id, branch_id, table_id, table_name, number, source, type, status, customer_name, customer_phone, note, subtotal, total, currency, guest_token, created_by,
-			customer_id, delivery_status, delivery_address, delivery_landmark, client_ref, offline_at)
-		VALUES ($1,$2,$3,$4,$5,$19,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,$16,$17,$18,$20,$21) RETURNING id`,
+			customer_id, delivery_status, delivery_address, delivery_landmark, client_ref, offline_at, covers)
+		VALUES ($1,$2,$3,$4,$5,$19,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,$16,$17,$18,$20,$21,$22) RETURNING id`,
 		t.RestaurantID, branch, tableID, tableName, number, b.Type, status, nullable(b.CustomerName), nullable(b.CustomerPhone), nullable(b.Note), subtotal, t.Currency, randomToken(18), u.ID,
-		cust, dstatus, nullable(b.Address), nullable(b.Landmark), orderSource(r), nullable(b.ClientRef), b.OfflineAt).Scan(&orderID); err != nil {
+		cust, dstatus, nullable(b.Address), nullable(b.Landmark), orderSource(r), nullable(b.ClientRef), b.OfflineAt, b.Covers).Scan(&orderID); err != nil {
 		if isUnique(err) && b.ClientRef != "" {
 			// Two copies raced: the other one won.
 			tx.Rollback(ctx)

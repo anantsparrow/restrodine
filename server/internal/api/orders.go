@@ -241,6 +241,28 @@ func (s *Server) setOrderStatus(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// A second round from a table that already has an open order joins it, so the table gets one bill.
+	if cur == "placed" && b.Status == "accepted" {
+		target, err := mergeIntoRunning(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if target != "" {
+			if t.Has("kot") {
+				if _, err := sendKOT(ctx, tx, target, &u.ID); err != nil {
+					return err
+				}
+			}
+			if err := syncOrder(ctx, tx, target); err != nil {
+				return err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return err
+			}
+			s.notify(ctx, Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: target})
+			return ok(w, map[string]any{"ok": true, "mergedInto": target})
+		}
+	}
 	// Accepting a guest's order sends it to the kitchen.
 	if cur == "placed" && b.Status != "cancelled" && t.Has("kot") {
 		if _, err := sendKOT(ctx, tx, id, &u.ID); err != nil {
@@ -287,4 +309,82 @@ func orderCommitted(ctx context.Context, q dbtx, orderID string) (bool, error) {
 	var c bool
 	err := q.QueryRow(ctx, `SELECT o.bill_no IS NOT NULL OR EXISTS (SELECT 1 FROM kots k WHERE k.order_id=o.id) FROM orders o WHERE o.id::text=$1`, orderID).Scan(&c)
 	return c, err
+}
+
+// POST /orders/{id}/complimentary {on, reason}: on the house. The bill goes to zero and the order still counts in
+// reports, marked complimentary. A manager's call, like a cancel.
+func (s *Server) setComplimentary(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	u := userOf(r)
+	ctx := r.Context()
+	var b struct {
+		On     bool   `json:"on"`
+		Reason string `json:"reason"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	reason := strings.TrimSpace(b.Reason)
+	if b.On && reason == "" {
+		return invalid("reason", "Say why it's on the house, like \"Owner's guest\" or \"Long wait\".")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	id := r.PathValue("id")
+	branch, status, _, err := s.orderInTenant(ctx, tx, t, id, true)
+	if err != nil {
+		return err
+	}
+	if status == "completed" || status == "cancelled" {
+		return Err(409, "closed", "This order is closed.")
+	}
+	var paid int64
+	if err := tx.QueryRow(ctx, `SELECT paid_amount FROM orders WHERE id::text=$1`, id).Scan(&paid); err != nil {
+		return err
+	}
+	if b.On && paid > 0 {
+		return Err(409, "has_payments", "Void or refund the payments on this order first.")
+	}
+	if !b.On {
+		reason = ""
+	}
+	if _, err := tx.Exec(ctx, `UPDATE orders SET complimentary=$2, comp_reason=$3, coupon_id=CASE WHEN $2 THEN NULL ELSE coupon_id END,
+		discount_kind=CASE WHEN $2 THEN NULL ELSE discount_kind END, discount_value=CASE WHEN $2 THEN 0 ELSE discount_value END WHERE id::text=$1`, id, b.On, nullable(truncate(reason, 200))); err != nil {
+		return err
+	}
+	if err := computeTotals(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "order.complimentary", map[string]any{"orderId": id, "on": b.On, "reason": reason})
+	s.notify(ctx, Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: id})
+	return s.respondBill(w, ctx, id)
+}
+
+// POST /orders/{id}/covers {covers}: how many guests are at the table.
+func (s *Server) setCovers(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	ctx := r.Context()
+	var b struct {
+		Covers *int `json:"covers"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	if b.Covers != nil && (*b.Covers < 1 || *b.Covers > 500) {
+		return invalid("covers", "Enter the number of guests, from 1.")
+	}
+	tag, err := s.DB.Exec(ctx, `UPDATE orders SET covers=$3, updated_at=now() WHERE id::text=$1 AND restaurant_id=$2 AND ($4::text[] IS NULL OR branch_id::text = ANY($4))`, r.PathValue("id"), t.RestaurantID, b.Covers, t.BranchIDs)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return notFound("That order")
+	}
+	return ok(w, map[string]any{"ok": true, "covers": b.Covers})
 }

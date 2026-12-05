@@ -540,7 +540,7 @@ interface OptionRow { id?: string; name: string; price: string; isAvailable: boo
 
 function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Group>; currency: string; onClose: () => void; onSaved: () => void }) {
   const [name, setName] = useState(group.name ?? "");
-  const [required, setRequired] = useState((group.min ?? 0) > 0);
+  const [min, setMin] = useState(String(group.min ?? 0));
   const [max, setMax] = useState(String(group.max ?? 1));
   const [options, setOptions] = useState<OptionRow[]>(group.options?.length ? group.options.map((o) => ({ id: o.id, name: o.name, price: o.price ? fromMinor(o.price, currency) : "", isAvailable: o.isAvailable })) : [{ name: "", price: "", isAvailable: true }, { name: "", price: "", isAvailable: true }]);
   const [busy, setBusy] = useState(false);
@@ -558,7 +558,7 @@ function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Gro
     const mx = Math.max(1, Math.min(Number(max) || 1, opts.length || 1));
     setBusy(true);
     try {
-      await api(group.id ? `/menu/groups/${group.id}` : "/menu/groups", { method: group.id ? "PUT" : "POST", body: { name, min: required ? 1 : 0, max: mx, options: opts } });
+      await api(group.id ? `/menu/groups/${group.id}` : "/menu/groups", { method: group.id ? "PUT" : "POST", body: { name, min: Math.min(mx, Math.max(0, Number(min) || 0)), max: mx, options: opts } });
       toast(group.id ? "Add-on group saved" : `${name.trim()} added`);
       onSaved();
     } catch (e) {
@@ -572,9 +572,10 @@ function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Gro
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Field id="g-name" label="Name" hint="Guests see this as the question, so phrase it like one." error={err.field("name")}><Input id="g-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Choose your bread" invalid={!!err.field("name")} /></Field>
         <div className="grid grid-cols-2 gap-3">
-          <label className="flex items-center justify-between gap-3 rounded-md bg-subtle px-3 py-2 text-sm"><span>Guest must choose</span><Switch checked={required} onChange={setRequired} label="Guest must choose" /></label>
+          <Field id="g-min" label="Fewest they must pick" hint="0 makes it optional." error={err.field("min")}><Input id="g-min" type="number" min={0} max={50} value={min} onChange={(e) => setMin(e.target.value)} /></Field>
           <Field id="g-max" label="Most they can pick" error={err.field("max")}><Input id="g-max" type="number" min={1} max={50} value={max} onChange={(e) => setMax(e.target.value)} /></Field>
         </div>
+        <p className="-mt-1 text-[13px] text-muted">Guests see: {groupRule({ min: Math.min(Number(max) || 1, Math.max(0, Number(min) || 0)), max: Math.max(1, Number(max) || 1) })}. For a thali, &ldquo;choose 2 sabzis&rdquo; is 2 and 2.</p>
         <fieldset>
           <legend className="mb-2 text-sm font-medium text-heading">Choices</legend>
           {options.map((o, i) => (

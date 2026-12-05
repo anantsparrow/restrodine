@@ -82,16 +82,17 @@ type billLine struct {
 }
 
 type billMath struct {
-	Subtotal, Discount, Service, Delivery, TaxTotal, Rounding, Total int64
-	Taxes                                                            []taxLine
+	Subtotal, Discount, Service, Delivery, Packaging, TaxTotal, Rounding, Total int64
+	Taxes                                                                       []taxLine
 }
 
 // computeBill works out an order's bill from its live lines. Pure, so it can be tested on its own.
 //
 // Discount comes off first, spread over the lines by value. Service charge is a rate on the amount before tax.
 // With tax-inclusive prices the tax is taken out of each line; otherwise it is added on top.
-// A delivery fee is a flat charge on top, taxed at feeTaxes when the restaurant taxes it.
-func computeBill(lines []billLine, discountKind string, discountValue int64, serviceBp int, serviceTaxes []taxRate, inclusive, round bool, fee int64, feeTaxes []taxRate) billMath {
+// A delivery fee is a flat charge on top, taxed at feeTaxes when the restaurant taxes it. Packaging (takeaway and
+// delivery) is a charge on top too, taxed at packTaxes: GST on packing follows the food it packs.
+func computeBill(lines []billLine, discountKind string, discountValue int64, serviceBp int, serviceTaxes []taxRate, inclusive, round bool, fee int64, feeTaxes []taxRate, pack int64, packTaxes []taxRate) billMath {
 	var m billMath
 	for _, l := range lines {
 		m.Subtotal += l.Gross
@@ -187,6 +188,14 @@ func computeBill(lines []billLine, discountKind string, discountValue int64, ser
 			serviceTax += part
 		}
 	}
+	m.Packaging = max(0, pack)
+	if m.Packaging > 0 {
+		for _, t := range packTaxes {
+			part := divRound(m.Packaging*int64(t.RateBp), 10000)
+			add(taxKey{t.Name, t.RateBp}, m.Packaging, part)
+			serviceTax += part
+		}
+	}
 	for _, k := range order {
 		if k.RateBp == 0 && amount[k] == 0 {
 			continue
@@ -194,9 +203,9 @@ func computeBill(lines []billLine, discountKind string, discountValue int64, ser
 		m.Taxes = append(m.Taxes, taxLine{k.Name, k.RateBp, base[k], amount[k]})
 		m.TaxTotal += amount[k]
 	}
-	raw := m.Subtotal - m.Discount + m.Service + m.Delivery + serviceTax
+	raw := m.Subtotal - m.Discount + m.Service + m.Delivery + m.Packaging + serviceTax
 	if !inclusive {
-		raw = m.Subtotal - m.Discount + m.Service + m.Delivery + m.TaxTotal
+		raw = m.Subtotal - m.Discount + m.Service + m.Delivery + m.Packaging + m.TaxTotal
 	}
 	if round {
 		m.Rounding = divRound(raw, 100)*100 - raw
@@ -208,9 +217,10 @@ func computeBill(lines []billLine, discountKind string, discountValue int64, ser
 // computeTotals rewrites an open order's bill from its lines, then its payment state.
 func computeTotals(ctx context.Context, q dbtx, orderID string) error {
 	var rid, typ, status string
-	var dk *string
+	var dk, couponID *string
 	var dv int64
-	if err := q.QueryRow(ctx, `SELECT restaurant_id, type, status, discount_kind, discount_value FROM orders WHERE id::text=$1`, orderID).Scan(&rid, &typ, &status, &dk, &dv); err != nil {
+	var comp bool
+	if err := q.QueryRow(ctx, `SELECT restaurant_id, type, status, discount_kind, discount_value, complimentary, coupon_id FROM orders WHERE id::text=$1`, orderID).Scan(&rid, &typ, &status, &dk, &dv, &comp, &couponID); err != nil {
 		return err
 	}
 	if status == "completed" || status == "cancelled" {
@@ -220,18 +230,22 @@ func computeTotals(ctx context.Context, q dbtx, orderID string) error {
 	if err != nil {
 		return err
 	}
-	rows, err := q.Query(ctx, `SELECT line_total, taxes FROM order_items WHERE order_id::text=$1 AND voided_at IS NULL ORDER BY sort`, orderID)
+	rows, err := q.Query(ctx, `SELECT oi.line_total, oi.taxes, oi.quantity * coalesce(mi.packaging, 0) FROM order_items oi LEFT JOIN menu_items mi ON mi.id=oi.item_id
+		WHERE oi.order_id::text=$1 AND oi.voided_at IS NULL ORDER BY oi.sort`, orderID)
 	if err != nil {
 		return err
 	}
 	lines := []billLine{}
+	var pack int64
 	for rows.Next() {
 		var l billLine
 		var raw []byte
-		if err := rows.Scan(&l.Gross, &raw); err != nil {
+		var p int64
+		if err := rows.Scan(&l.Gross, &raw, &p); err != nil {
 			rows.Close()
 			return err
 		}
+		pack += p
 		_ = json.Unmarshal(raw, &l.Taxes)
 		lines = append(lines, l)
 	}
@@ -257,9 +271,35 @@ func computeTotals(ctx context.Context, q dbtx, orderID string) error {
 	if err != nil {
 		return err
 	}
-	m := computeBill(lines, kind, dv, serviceBp, serviceTaxes, bs.PricesIncludeTax, bs.RoundTotal, fee, feeTaxes)
-	if _, err := q.Exec(ctx, `UPDATE orders SET subtotal=$2, discount_amount=$3, service_charge=$4, tax_total=$5, tax_inclusive=$6, rounding=$7, total=$8, delivery_fee=$9, updated_at=now() WHERE id::text=$1`,
-		orderID, m.Subtotal, m.Discount, m.Service, m.TaxTotal, bs.PricesIncludeTax, m.Rounding, m.Total, m.Delivery); err != nil {
+	// Packaging only for food that leaves: takeaway and delivery.
+	var packTaxes []taxRate
+	if typ != "takeaway" && typ != "delivery" {
+		pack = 0
+	}
+	if pack > 0 {
+		if packTaxes, err = defaultTaxes(ctx, q, rid); err != nil {
+			return err
+		}
+	}
+	// A coupon is worked out on the bill as it stands, so it stays right as items are added or removed.
+	if couponID != nil {
+		var subtotal int64
+		for _, l := range lines {
+			subtotal += l.Gross
+		}
+		off, err := couponDiscount(ctx, q, *couponID, subtotal)
+		if err != nil {
+			return err
+		}
+		kind, dv = "amount", off
+	}
+	// On the house: nothing to pay, nothing charged on top.
+	if comp {
+		kind, dv, fee, pack, serviceBp = "percent", 10000, 0, 0, 0
+	}
+	m := computeBill(lines, kind, dv, serviceBp, serviceTaxes, bs.PricesIncludeTax, bs.RoundTotal, fee, feeTaxes, pack, packTaxes)
+	if _, err := q.Exec(ctx, `UPDATE orders SET subtotal=$2, discount_amount=$3, service_charge=$4, tax_total=$5, tax_inclusive=$6, rounding=$7, total=$8, delivery_fee=$9, packaging=$10, updated_at=now() WHERE id::text=$1`,
+		orderID, m.Subtotal, m.Discount, m.Service, m.TaxTotal, bs.PricesIncludeTax, m.Rounding, m.Total, m.Delivery, m.Packaging); err != nil {
 		return err
 	}
 	if _, err := q.Exec(ctx, `DELETE FROM order_taxes WHERE order_id::text=$1`, orderID); err != nil {
@@ -444,6 +484,11 @@ type billOut struct {
 	Loyalty        *billLoyalty `json:"loyalty"` // set when the guest on the order can pay with points
 	CustomerGSTIN  *string      `json:"customerGstin"`
 	CustomerCo     *string      `json:"customerCompany"`
+	Packaging      int64        `json:"packaging"`
+	Complimentary  bool         `json:"complimentary"`
+	CompReason     *string      `json:"compReason"`
+	Coupon         *string      `json:"coupon"`
+	Covers         *int         `json:"covers"`
 }
 
 // billLoyalty is what the payment screen needs to offer points: how many the guest has and how many this bill can take now.
@@ -458,9 +503,11 @@ type billLoyalty struct {
 func loadBill(ctx context.Context, q dbtx, orderID string) (*billOut, error) {
 	b := &billOut{Taxes: []taxLine{}, Payments: []paymentOut{}}
 	var rid, typ string
-	if err := q.QueryRow(ctx, `SELECT restaurant_id, type, bill_no, billed_at, subtotal, discount_kind, discount_value, discount_amount, discount_reason, service_charge, tax_inclusive, tax_total, rounding, total, paid_amount, delivery_fee, customer_gstin, customer_company
+	if err := q.QueryRow(ctx, `SELECT restaurant_id, type, bill_no, billed_at, subtotal, discount_kind, discount_value, discount_amount, discount_reason, service_charge, tax_inclusive, tax_total, rounding, total, paid_amount, delivery_fee, customer_gstin, customer_company,
+			packaging, complimentary, comp_reason, (SELECT c.code FROM coupons c WHERE c.id=orders.coupon_id), covers
 		FROM orders WHERE id::text=$1`, orderID).Scan(&rid, &typ, &b.BillNo, &b.BilledAt, &b.Subtotal, &b.DiscountKind, &b.DiscountValue, &b.DiscountAmount, &b.DiscountReason,
-		&b.ServiceCharge, &b.TaxInclusive, &b.TaxTotal, &b.Rounding, &b.Total, &b.Paid, &b.DeliveryFee, &b.CustomerGSTIN, &b.CustomerCo); err != nil {
+		&b.ServiceCharge, &b.TaxInclusive, &b.TaxTotal, &b.Rounding, &b.Total, &b.Paid, &b.DeliveryFee, &b.CustomerGSTIN, &b.CustomerCo,
+		&b.Packaging, &b.Complimentary, &b.CompReason, &b.Coupon, &b.Covers); err != nil {
 		return nil, err
 	}
 	b.Balance = b.Total - b.Paid
@@ -726,13 +773,20 @@ func (s *Server) setDiscount(w http.ResponseWriter, r *http.Request) error {
 	if b.Kind == "amount" && b.Value > subtotal {
 		return invalid("value", "The discount can't be more than the order.")
 	}
+	// A role's discount cap: above it, a manager (or the owner) gives the discount.
+	if capBp := t.MaxDiscountBp; capBp != nil && !t.IsOwner && b.Kind != "" {
+		over := (b.Kind == "percent" && b.Value > int64(*capBp)) || (b.Kind == "amount" && b.Value*10000 > int64(*capBp)*subtotal)
+		if over {
+			return Err(403, "needs_manager", "Your role can give up to "+formatBp(*capBp)+" off. Ask a manager for a bigger discount.")
+		}
+	}
 	var kind *string
 	if b.Kind != "" {
 		kind = &b.Kind
 	} else {
 		b.Value, reason = 0, ""
 	}
-	if _, err := tx.Exec(ctx, `UPDATE orders SET discount_kind=$2, discount_value=$3, discount_reason=$4, discount_by=$5 WHERE id::text=$1`, id, kind, b.Value, nullable(truncate(reason, 200)), u.ID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE orders SET discount_kind=$2, discount_value=$3, discount_reason=$4, discount_by=$5, coupon_id=NULL WHERE id::text=$1`, id, kind, b.Value, nullable(truncate(reason, 200)), u.ID); err != nil {
 		return err
 	}
 	if err := computeTotals(ctx, tx, id); err != nil {
@@ -1100,6 +1154,7 @@ func (s *Server) guestQuote(w http.ResponseWriter, r *http.Request) error {
 		Items    []cartLine `json:"items"`
 		Delivery bool       `json:"delivery"`
 		EatHere  bool       `json:"eatHere"`
+		Coupon   string     `json:"coupon"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
@@ -1127,7 +1182,9 @@ func (s *Server) guestQuote(w http.ResponseWriter, r *http.Request) error {
 	}
 	cache := map[string][]taxRate{}
 	bl := make([]billLine, 0, len(lines))
+	var pack int64
 	for _, l := range lines {
+		pack += l.Packaging * int64(l.Quantity)
 		tx, seen := cache[l.ItemID]
 		if !seen {
 			if tx, err = itemTaxes(ctx, s.DB, g.RestaurantID, l.ItemID); err != nil {
@@ -1157,10 +1214,46 @@ func (s *Server) guestQuote(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	m := computeBill(bl, "", 0, serviceBp, serviceTaxes, bs.PricesIncludeTax, bs.RoundTotal, fee, feeTaxes)
+	var packTaxes []taxRate
+	if typ == "dine_in" {
+		pack = 0
+	}
+	if pack > 0 {
+		if packTaxes, err = defaultTaxes(ctx, s.DB, g.RestaurantID); err != nil {
+			return err
+		}
+	}
+	// A coupon the guest typed: its saving, or why it doesn't apply, without failing the quote.
+	var off int64
+	var coupon map[string]any
+	if code := strings.TrimSpace(b.Coupon); code != "" && g.Kiosk == nil {
+		var items int64
+		for _, l := range bl {
+			items += l.Gross
+		}
+		if _, d, cerr := s.findCoupon(ctx, g.RestaurantID, code, items, true); cerr != nil {
+			coupon = map[string]any{"ok": false, "message": errMessage(cerr)}
+		} else {
+			off = d
+			coupon = map[string]any{"ok": true, "code": strings.ToUpper(code), "discount": d}
+		}
+	}
+	m := computeBill(bl, "amount", off, serviceBp, serviceTaxes, bs.PricesIncludeTax, bs.RoundTotal, fee, feeTaxes, pack, packTaxes)
 	if m.Taxes == nil {
 		m.Taxes = []taxLine{}
 	}
-	return ok(w, map[string]any{"subtotal": m.Subtotal, "serviceCharge": m.Service, "deliveryFee": m.Delivery, "serviceBp": serviceBp, "taxes": m.Taxes, "taxTotal": m.TaxTotal,
+	return ok(w, map[string]any{"subtotal": m.Subtotal, "discount": m.Discount, "coupon": coupon, "packaging": m.Packaging, "serviceCharge": m.Service, "deliveryFee": m.Delivery, "serviceBp": serviceBp, "taxes": m.Taxes, "taxTotal": m.TaxTotal,
 		"taxInclusive": bs.PricesIncludeTax, "rounding": m.Rounding, "total": m.Total})
+}
+
+// formatBp writes basis points as a percentage: 1050 → "10.5%".
+func formatBp(bp int) string {
+	whole, frac := bp/100, bp%100
+	if frac == 0 {
+		return itoa(whole) + "%"
+	}
+	if frac%10 == 0 {
+		return itoa(whole) + "." + itoa(frac/10) + "%"
+	}
+	return itoa(whole) + "." + fmt.Sprintf("%02d", frac) + "%"
 }

@@ -393,6 +393,7 @@ type pricedLine struct {
 	Quantity  int
 	Note      *string
 	Total     int64
+	Packaging int64 // per unit, for takeaway and delivery
 }
 
 func (s *Server) priceCart(ctx context.Context, g *guestPlace, lines []cartLine) ([]pricedLine, int64, error) {
@@ -421,6 +422,7 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 		Delivery  bool       `json:"delivery"`
 		Address   string     `json:"address"`
 		Landmark  string     `json:"landmark"`
+		Coupon    string     `json:"coupon"`
 	}
 	if err := decode(r, &b); err != nil {
 		return err
@@ -493,6 +495,14 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 	} else if !room {
 		return Err(409, "ordering_closed", "This restaurant can't take more phone orders this month. Please order with your server.")
 	}
+	var couponID *string
+	if code := strings.TrimSpace(b.Coupon); code != "" && g.Kiosk == nil {
+		cid, _, err := s.findCoupon(ctx, g.RestaurantID, code, subtotal, true)
+		if err != nil {
+			return err
+		}
+		couponID = &cid
+	}
 	typ := "dine_in"
 	if g.Kiosk != nil {
 		if !b.EatHere || !g.Kiosk.DineIn {
@@ -528,6 +538,11 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 		}
 		auto := g.Settings.AutoAccept && g.has("kot")
 		if err == nil && (runStatus == "placed" || auto) {
+			if couponID != nil {
+				if _, err := tx.Exec(ctx, `UPDATE orders SET coupon_id=$2 WHERE id=$1 AND coupon_id IS NULL AND discount_kind IS NULL`, runID, *couponID); err != nil {
+					return err
+				}
+			}
 			return s.addToRunningOrder(w, r, tx, g, runID, runStatus, runToken, runNumber, lines, b.Note, auto)
 		}
 	}
@@ -558,10 +573,10 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 		source, kioskID = "kiosk", &g.Kiosk.ID
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO orders (restaurant_id, branch_id, table_id, table_name, number, source, type, status, customer_name, customer_phone, note, subtotal, total, currency, guest_token, pay_online, payment_status, awaiting_payment,
-			customer_id, delivery_status, delivery_address, delivery_landmark, kiosk_id)
-		VALUES ($1,$2,$3,$4,$5,$15,$6,'placed',$7,$8,$9,$10,$10,$11,$12,$13, CASE WHEN $13 THEN 'pending' ELSE 'unpaid' END, $13, $14, $16, $17, $18, $19) RETURNING id`,
+			customer_id, delivery_status, delivery_address, delivery_landmark, kiosk_id, coupon_id, discount_reason)
+		VALUES ($1,$2,$3,$4,$5,$15,$6,'placed',$7,$8,$9,$10,$10,$11,$12,$13, CASE WHEN $13 THEN 'pending' ELSE 'unpaid' END, $13, $14, $16, $17, $18, $19, $20, CASE WHEN $20::uuid IS NULL THEN NULL ELSE 'Coupon '||$21 END) RETURNING id`,
 		g.RestaurantID, g.BranchID, g.TableID, g.TableName, number, typ, nullable(name), nullable(phone), nullable(b.Note), subtotal, g.Currency, token, payOnline,
-		cust, source, dstatus, nullable(b.Address), nullable(b.Landmark), kioskID).Scan(&orderID)
+		cust, source, dstatus, nullable(b.Address), nullable(b.Landmark), kioskID, couponID, strings.ToUpper(strings.TrimSpace(b.Coupon))).Scan(&orderID)
 	if err != nil {
 		return err
 	}
@@ -759,7 +774,8 @@ type guestOrder struct {
 func (s *Server) findGuestOrder(ctx context.Context, token string) (*guestOrder, error) {
 	var o guestOrder
 	err := s.DB.QueryRow(ctx, `SELECT o.id, o.restaurant_id, re.slug, o.branch_id, re.name, o.currency, re.timezone, o.status, o.total, o.payment_status, p.features
-		FROM orders o JOIN restaurants re ON re.id=o.restaurant_id JOIN plans p ON p.id=re.plan_id WHERE o.guest_token=$1`, token).
+		FROM orders o JOIN restaurants re ON re.id=o.restaurant_id JOIN plans p ON p.id=re.plan_id
+		WHERE o.id = (SELECT coalesce(x.merged_into, x.id) FROM orders x WHERE x.guest_token=$1)`, token).
 		Scan(&o.ID, &o.RestaurantID, &o.Slug, &o.BranchID, &o.Name, &o.Currency, &o.Timezone, &o.Status, &o.Total, &o.PaymentStatus, &o.Features)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, Err(404, "not_found", "We couldn't find this order.")
@@ -961,4 +977,54 @@ func (s *Server) callWaiter(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return ok(w, map[string]any{"ok": true})
+}
+
+// mergeIntoRunning folds a guest's QR order, just accepted by staff, into the order already open at the same table, so
+// the table keeps one bill. The accepted order is closed as "joined" and its guest link follows the open order.
+// Returns the order it joined, or "" when it stays on its own.
+func mergeIntoRunning(ctx context.Context, q dbtx, orderID string) (string, error) {
+	var source, typ string
+	var table, note, coupon *string
+	var paid int64
+	if err := q.QueryRow(ctx, `SELECT source, type, table_id, paid_amount, note, coupon_id FROM orders WHERE id::text=$1`, orderID).Scan(&source, &typ, &table, &paid, &note, &coupon); err != nil {
+		return "", err
+	}
+	if source != "qr" || typ != "dine_in" || table == nil || paid > 0 {
+		return "", nil
+	}
+	var target string
+	var number int
+	err := q.QueryRow(ctx, `SELECT id, number FROM orders WHERE table_id=$1 AND id::text<>$2 AND status NOT IN ('placed','completed','cancelled')
+		AND payment_status <> 'paid' AND bill_no IS NULL AND NOT awaiting_payment AND created_at > now() - interval '12 hours'
+		ORDER BY created_at LIMIT 1 FOR UPDATE`, *table, orderID).Scan(&target, &number)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := q.Exec(ctx, `UPDATE order_items SET order_id=$2, sort = sort + (SELECT coalesce(max(sort)+1, 0) FROM order_items WHERE order_id=$2) WHERE order_id::text=$1`, orderID, target); err != nil {
+		return "", err
+	}
+	if note != nil && strings.TrimSpace(*note) != "" {
+		if _, err := q.Exec(ctx, `UPDATE orders SET note=left(coalesce(note || ' / ', '') || $2, 300) WHERE id=$1`, target, *note); err != nil {
+			return "", err
+		}
+	}
+	if coupon != nil {
+		if _, err := q.Exec(ctx, `UPDATE orders SET coupon_id=$2 WHERE id=$1 AND coupon_id IS NULL AND discount_kind IS NULL`, target, *coupon); err != nil {
+			return "", err
+		}
+	}
+	if _, err := q.Exec(ctx, `UPDATE orders SET status='cancelled', merged_into=$2, cancel_reason='Joined order #'||$3::int||' at the same table',
+		subtotal=0, discount_amount=0, service_charge=0, tax_total=0, rounding=0, total=0, packaging=0, delivery_fee=0, updated_at=now() WHERE id::text=$1`, orderID, target, number); err != nil {
+		return "", err
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM order_taxes WHERE order_id::text=$1`, orderID); err != nil {
+		return "", err
+	}
+	if _, err := q.Exec(ctx, `INSERT INTO order_events (order_id, status) VALUES ($1::uuid,'cancelled')`, orderID); err != nil {
+		return "", err
+	}
+	return target, nil
 }

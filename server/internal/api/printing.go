@@ -200,7 +200,12 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 	e.pair("Subtotal", m(bill.Subtotal))
 	if bill.DiscountAmount > 0 {
 		label := "Discount"
-		if bill.DiscountReason != nil && *bill.DiscountReason != "" {
+		if bill.Complimentary {
+			label = "Complimentary"
+			if bill.CompReason != nil && *bill.CompReason != "" {
+				label += " (" + *bill.CompReason + ")"
+			}
+		} else if bill.DiscountReason != nil && *bill.DiscountReason != "" {
 			label += " (" + *bill.DiscountReason + ")"
 		}
 		e.pair(label, "-"+m(bill.DiscountAmount))
@@ -210,6 +215,9 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 	}
 	if bill.DeliveryFee > 0 {
 		e.pair("Delivery", m(bill.DeliveryFee))
+	}
+	if bill.Packaging > 0 {
+		e.pair("Packaging", m(bill.Packaging))
 	}
 	for _, t := range bill.Taxes {
 		label := t.Name + " " + strconv.FormatFloat(float64(t.RateBp)/100, 'f', -1, 64) + "%"

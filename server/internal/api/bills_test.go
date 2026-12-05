@@ -25,7 +25,7 @@ func TestComputeBill(t *testing.T) {
 		{"amount off capped", []billLine{{5000, nil}}, "amount", 9000, 0, false, 0, 0, 0, 0},
 	}
 	for _, c := range cases {
-		m := computeBill(c.lines, c.kind, c.value, c.service, gst5, c.inclusive, true, 0, nil)
+		m := computeBill(c.lines, c.kind, c.value, c.service, gst5, c.inclusive, true, 0, nil, 0, nil)
 		if m.TaxTotal != c.wantTax || m.Service != c.wantService || m.Rounding != c.wantRounding || m.Total != c.wantTot {
 			t.Errorf("%s: got tax %d service %d rounding %d total %d", c.name, m.TaxTotal, m.Service, m.Rounding, m.Total)
 		}
@@ -33,7 +33,7 @@ func TestComputeBill(t *testing.T) {
 }
 
 func TestDeliveryFee(t *testing.T) {
-	m := computeBill([]billLine{{20000, gst5}}, "", 0, 0, nil, false, true, 4000, gst5)
+	m := computeBill([]billLine{{20000, gst5}}, "", 0, 0, nil, false, true, 4000, gst5, 0, nil)
 	// items 200 + fee 40, GST on both: 12.00
 	if m.Delivery != 4000 || m.TaxTotal != 1200 || m.Total != 25200 {
 		t.Errorf("got delivery %d tax %d total %d", m.Delivery, m.TaxTotal, m.Total)
@@ -41,7 +41,7 @@ func TestDeliveryFee(t *testing.T) {
 }
 
 func TestDiscountSpreadAddsUp(t *testing.T) {
-	m := computeBill([]billLine{{333, gst5}, {333, gst5}, {334, gst5}}, "amount", 100, 0, nil, false, false, 0, nil)
+	m := computeBill([]billLine{{333, gst5}, {333, gst5}, {334, gst5}}, "amount", 100, 0, nil, false, false, 0, nil, 0, nil)
 	var base int64
 	for _, x := range m.Taxes {
 		if x.Name == "CGST" {

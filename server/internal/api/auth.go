@@ -407,8 +407,14 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 		t, err := s.loadTenant(r.Context(), u.ID, *sess.RestaurantID)
 		if err == nil {
 			out["restaurant"] = t.public()
-			out["role"] = map[string]any{"name": t.RoleName, "isOwner": t.IsOwner, "permissions": t.permissionList()}
+			out["role"] = map[string]any{"name": t.RoleName, "isOwner": t.IsOwner, "permissions": t.permissionList(), "maxDiscountBp": t.MaxDiscountBp}
 			out["access"] = t.access()
+			var hasPin bool
+			_ = s.DB.QueryRow(r.Context(), `SELECT pin_hash IS NOT NULL FROM memberships WHERE user_id=$1 AND restaurant_id=$2`, u.ID, t.RestaurantID).Scan(&hasPin)
+			out["hasPin"] = hasPin
+			// On a shared till the app shows Lock instead of Sign out.
+			_, tillRestaurant, _, terr := s.tillOf(r)
+			out["till"] = terr == nil && tillRestaurant == t.RestaurantID
 		}
 	}
 	return ok(w, out)

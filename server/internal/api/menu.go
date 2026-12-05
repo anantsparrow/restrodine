@@ -35,6 +35,8 @@ type itemOut struct {
 	GroupIDs    []string     `json:"groupIds"`
 	TaxGroupID  *string      `json:"taxGroupId"`
 	Code        *string      `json:"code"`
+	Jain        bool         `json:"jain"`
+	Packaging   int64        `json:"packaging"`
 }
 
 type categoryOut struct {
@@ -83,13 +85,13 @@ func (s *Server) loadMenu(ctx context.Context, restaurantID string, activeOnly b
 	rows.Close()
 
 	byItem := map[string]*itemOut{}
-	rows, err = s.DB.Query(ctx, `SELECT id, category_id, name, description, price, image, diet, allergens, is_available, is_active, tax_group_id, code FROM menu_items WHERE restaurant_id=$1 AND ($2 = false OR is_active) ORDER BY sort, created_at`, restaurantID, activeOnly)
+	rows, err = s.DB.Query(ctx, `SELECT id, category_id, name, description, price, image, diet, allergens, is_available, is_active, tax_group_id, code, jain, packaging FROM menu_items WHERE restaurant_id=$1 AND ($2 = false OR is_active) ORDER BY sort, created_at`, restaurantID, activeOnly)
 	if err != nil {
 		return nil, nil, err
 	}
 	for rows.Next() {
 		it := &itemOut{Variants: []variantOut{}, GroupIDs: []string{}}
-		if err := rows.Scan(&it.ID, &it.CategoryID, &it.Name, &it.Description, &it.Price, &it.Image, &it.Diet, &it.Allergens, &it.IsAvailable, &it.IsActive, &it.TaxGroupID, &it.Code); err != nil {
+		if err := rows.Scan(&it.ID, &it.CategoryID, &it.Name, &it.Description, &it.Price, &it.Image, &it.Diet, &it.Allergens, &it.IsAvailable, &it.IsActive, &it.TaxGroupID, &it.Code, &it.Jain, &it.Packaging); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
@@ -336,6 +338,8 @@ type itemBody struct {
 	IsActive    *bool    `json:"isActive"`
 	TaxGroupID  *string  `json:"taxGroupId"`
 	Code        *string  `json:"code"`
+	Jain        bool     `json:"jain"`
+	Packaging   int64    `json:"packaging"`
 	Variants    []struct {
 		ID    *string `json:"id"`
 		Name  string  `json:"name"`
@@ -451,6 +455,9 @@ func (s *Server) saveItem(w http.ResponseWriter, r *http.Request) error {
 	if err := s.validateItem(ctx, t.RestaurantID, &b); err != nil {
 		return err
 	}
+	if b.Packaging < 0 || b.Packaging > maxPrice {
+		return invalid("packaging", "Enter a packaging charge, or 0.")
+	}
 	id := r.PathValue("id")
 	if id == "" {
 		if lim, ok := t.Limit("menu_items"); ok {
@@ -476,9 +483,9 @@ func (s *Server) saveItem(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer tx.Rollback(ctx)
 	if id == "" {
-		err = tx.QueryRow(ctx, `INSERT INTO menu_items (restaurant_id, category_id, name, description, price, image, diet, allergens, is_available, is_active, tax_group_id, code, sort)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid,$12, coalesce((SELECT max(sort)+1 FROM menu_items WHERE category_id=$2::uuid), 0)) RETURNING id`,
-			t.RestaurantID, b.CategoryID, b.Name, b.Description, b.Price, b.Image, b.Diet, b.Allergens, avail, active, b.TaxGroupID, b.Code).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO menu_items (restaurant_id, category_id, name, description, price, image, diet, allergens, is_available, is_active, tax_group_id, code, jain, packaging, sort)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::uuid,$12,$13,$14, coalesce((SELECT max(sort)+1 FROM menu_items WHERE category_id=$2::uuid), 0)) RETURNING id`,
+			t.RestaurantID, b.CategoryID, b.Name, b.Description, b.Price, b.Image, b.Diet, b.Allergens, avail, active, b.TaxGroupID, b.Code, b.Jain, b.Packaging).Scan(&id)
 		if isUnique(err) {
 			return invalid("code", "Another item already uses this code.")
 		}
@@ -486,8 +493,8 @@ func (s *Server) saveItem(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 	} else {
-		tag, err := tx.Exec(ctx, `UPDATE menu_items SET category_id=$3, name=$4, description=$5, price=$6, image=$7, diet=$8, allergens=$9, is_available=$10, is_active=$11, tax_group_id=$12::uuid, code=$13, updated_at=now()
-			WHERE id::text=$1 AND restaurant_id=$2`, id, t.RestaurantID, b.CategoryID, b.Name, b.Description, b.Price, b.Image, b.Diet, b.Allergens, avail, active, b.TaxGroupID, b.Code)
+		tag, err := tx.Exec(ctx, `UPDATE menu_items SET category_id=$3, name=$4, description=$5, price=$6, image=$7, diet=$8, allergens=$9, is_available=$10, is_active=$11, tax_group_id=$12::uuid, code=$13, jain=$14, packaging=$15, updated_at=now()
+			WHERE id::text=$1 AND restaurant_id=$2`, id, t.RestaurantID, b.CategoryID, b.Name, b.Description, b.Price, b.Image, b.Diet, b.Allergens, avail, active, b.TaxGroupID, b.Code, b.Jain, b.Packaging)
 		if isUnique(err) {
 			return invalid("code", "Another item already uses this code.")
 		}

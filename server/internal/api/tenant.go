@@ -42,6 +42,8 @@ type Tenant struct {
 	IsOwner     bool
 	Permissions []string
 	BranchIDs   []string // nil: every branch
+	// MaxDiscountBp caps the discounts this role gives, as a share of the bill. nil: no cap.
+	MaxDiscountBp *int
 }
 
 func tenantOf(r *http.Request) *Tenant { return r.Context().Value(tenantKey).(*Tenant) }
@@ -54,7 +56,7 @@ func (s *Server) loadTenant(ctx context.Context, userID, restaurantID string) (*
 		       re.current_period_end, re.suspended_reason, re.onboarded_at, re.owner_id,
 		       (SELECT d.hostname FROM custom_domains d WHERE d.restaurant_id=re.id AND d.verified_at IS NOT NULL LIMIT 1),
 		       p.id, p.name, p.features, p.limits,
-		       ro.id, ro.name, ro.is_owner, ro.permissions, m.branch_ids::text[]
+		       ro.id, ro.name, ro.is_owner, ro.permissions, m.branch_ids::text[], ro.max_discount_bp
 		FROM memberships m
 		JOIN restaurants re ON re.id = m.restaurant_id
 		JOIN plans p ON p.id = re.plan_id
@@ -63,7 +65,7 @@ func (s *Server) loadTenant(ctx context.Context, userID, restaurantID string) (*
 		Scan(&t.RestaurantID, &t.Name, &t.Slug, &t.Status, &t.Currency, &t.Country, &t.Timezone, &t.BillingCycle, &t.TrialEndsAt,
 			&t.CurrentPeriodEnd, &t.SuspendedReason, &t.OnboardedAt, &t.OwnerID, &t.Domain,
 			&t.PlanID, &t.PlanName, &t.PlanFeatures, &limits,
-			&t.RoleID, &t.RoleName, &t.IsOwner, &t.Permissions, &t.BranchIDs)
+			&t.RoleID, &t.RoleName, &t.IsOwner, &t.Permissions, &t.BranchIDs, &t.MaxDiscountBp)
 	if err != nil {
 		return nil, err
 	}

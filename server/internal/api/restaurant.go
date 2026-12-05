@@ -297,7 +297,7 @@ func (s *Server) deleteBranch(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) listRoles(w http.ResponseWriter, r *http.Request) error {
 	t := tenantOf(r)
 	rows, err := s.DB.Query(r.Context(), `
-		SELECT ro.id, ro.name, ro.permissions, ro.is_owner, (SELECT count(*) FROM memberships m WHERE m.role_id = ro.id)
+		SELECT ro.id, ro.name, ro.permissions, ro.is_owner, (SELECT count(*) FROM memberships m WHERE m.role_id = ro.id), ro.max_discount_bp
 		FROM roles ro WHERE ro.restaurant_id=$1 ORDER BY ro.is_owner DESC, ro.name`, t.RestaurantID)
 	if err != nil {
 		return err
@@ -308,10 +308,11 @@ func (s *Server) listRoles(w http.ResponseWriter, r *http.Request) error {
 		var perms []string
 		var owner bool
 		var members int
-		if err := rows.Scan(&id, &name, &perms, &owner, &members); err != nil {
+		var capBp *int
+		if err := rows.Scan(&id, &name, &perms, &owner, &members, &capBp); err != nil {
 			return err
 		}
-		list = append(list, map[string]any{"id": id, "name": name, "permissions": perms, "isOwner": owner, "members": members})
+		list = append(list, map[string]any{"id": id, "name": name, "permissions": perms, "isOwner": owner, "members": members, "maxDiscountBp": capBp})
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -320,8 +321,21 @@ func (s *Server) listRoles(w http.ResponseWriter, r *http.Request) error {
 }
 
 type roleBody struct {
-	Name        string   `json:"name"`
-	Permissions []string `json:"permissions"`
+	Name          string   `json:"name"`
+	Permissions   []string `json:"permissions"`
+	MaxDiscountBp *int     `json:"maxDiscountBp"`
+}
+
+// discountCap checks a role's discount cap: 0 to 100%, and no higher than the cap of whoever sets it.
+func (b roleBody) discountCap(t *Tenant) (*int, error) {
+	c := b.MaxDiscountBp
+	if c != nil && (*c < 0 || *c > 10000) {
+		return nil, invalid("maxDiscountBp", "Choose a percentage from 0 to 100, or no limit.")
+	}
+	if !t.IsOwner && t.MaxDiscountBp != nil && (c == nil || *c > *t.MaxDiscountBp) {
+		return nil, Err(403, "forbidden", "You can't give a role a bigger discount limit than your own ("+formatBp(*t.MaxDiscountBp)+").")
+	}
+	return c, nil
 }
 
 // validate also stops privilege escalation: a non-owner can only hand out permissions they hold themselves.
@@ -360,8 +374,12 @@ func (s *Server) createRole(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	capBp, err := b.discountCap(t)
+	if err != nil {
+		return err
+	}
 	var id string
-	err = s.DB.QueryRow(r.Context(), `INSERT INTO roles (restaurant_id, name, permissions) VALUES ($1,$2,$3) RETURNING id`, t.RestaurantID, name, perms).Scan(&id)
+	err = s.DB.QueryRow(r.Context(), `INSERT INTO roles (restaurant_id, name, permissions, max_discount_bp) VALUES ($1,$2,$3,$4) RETURNING id`, t.RestaurantID, name, perms, capBp).Scan(&id)
 	if isUnique(err) {
 		return invalid("name", "A role with this name already exists.")
 	}
@@ -386,7 +404,11 @@ func (s *Server) updateRole(w http.ResponseWriter, r *http.Request) error {
 	if !t.IsOwner && r.PathValue("id") == t.RoleID {
 		return Err(403, "forbidden", "You can't edit your own role.")
 	}
-	tag, err := s.DB.Exec(r.Context(), `UPDATE roles SET name=$3, permissions=$4 WHERE id::text=$1 AND restaurant_id=$2 AND NOT is_owner`, r.PathValue("id"), t.RestaurantID, name, perms)
+	capBp, err := b.discountCap(t)
+	if err != nil {
+		return err
+	}
+	tag, err := s.DB.Exec(r.Context(), `UPDATE roles SET name=$3, permissions=$4, max_discount_bp=$5 WHERE id::text=$1 AND restaurant_id=$2 AND NOT is_owner`, r.PathValue("id"), t.RestaurantID, name, perms, capBp)
 	if isUnique(err) {
 		return invalid("name", "A role with this name already exists.")
 	}

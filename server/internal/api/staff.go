@@ -15,7 +15,7 @@ func (s *Server) listStaff(w http.ResponseWriter, r *http.Request) error {
 	t := tenantOf(r)
 	ctx := r.Context()
 	rows, err := s.DB.Query(ctx, `
-		SELECT u.id, u.name, u.email, ro.id, ro.name, ro.is_owner, m.branch_ids::text[], m.disabled_at, m.created_at, u.last_login_at
+		SELECT u.id, u.name, u.email, ro.id, ro.name, ro.is_owner, m.branch_ids::text[], m.disabled_at, m.created_at, u.last_login_at, m.pin_hash IS NOT NULL
 		FROM memberships m JOIN users u ON u.id=m.user_id JOIN roles ro ON ro.id=m.role_id
 		WHERE m.restaurant_id=$1 ORDER BY ro.is_owner DESC, u.name`, t.RestaurantID)
 	if err != nil {
@@ -28,10 +28,11 @@ func (s *Server) listStaff(w http.ResponseWriter, r *http.Request) error {
 		var branches []string
 		var disabled, lastLogin *time.Time
 		var joined time.Time
-		if err := rows.Scan(&id, &name, &email, &roleID, &roleName, &owner, &branches, &disabled, &joined, &lastLogin); err != nil {
+		var hasPin bool
+		if err := rows.Scan(&id, &name, &email, &roleID, &roleName, &owner, &branches, &disabled, &joined, &lastLogin, &hasPin); err != nil {
 			return err
 		}
-		members = append(members, map[string]any{"userId": id, "name": name, "email": email, "roleId": roleID, "role": roleName, "isOwner": owner, "branchIds": branches, "disabled": disabled != nil, "joinedAt": joined, "lastLoginAt": lastLogin, "isYou": id == userOf(r).ID})
+		members = append(members, map[string]any{"userId": id, "name": name, "email": email, "roleId": roleID, "role": roleName, "isOwner": owner, "branchIds": branches, "disabled": disabled != nil, "joinedAt": joined, "lastLoginAt": lastLogin, "isYou": id == userOf(r).ID, "hasPin": hasPin})
 	}
 	if err := rows.Err(); err != nil {
 		return err
