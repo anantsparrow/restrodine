@@ -430,6 +430,13 @@ func (s *Server) getDisplay(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		out["order"] = map[string]any{"id": *orderID, "number": number, "status": status, "type": typ, "table": table, "items": items, "bill": bill}
+		// A Razorpay QR sent from the POS for this bill: the guest scans it here, and sees it go through.
+		var dpStatus string
+		var dpQR *string
+		var dpAmount int64
+		if err := s.DB.QueryRow(ctx, `SELECT status, qr_image, amount FROM device_payments WHERE order_id=$1 AND provider='razorpay_qr' AND (status='pending' OR (status='paid' AND updated_at > now() - interval '2 minutes')) ORDER BY created_at DESC LIMIT 1`, *orderID).Scan(&dpStatus, &dpQR, &dpAmount); err == nil {
+			out["devicePayment"] = map[string]any{"status": dpStatus, "qrImage": dpQR, "amount": dpAmount}
+		}
 	}
 	return ok(w, out)
 }

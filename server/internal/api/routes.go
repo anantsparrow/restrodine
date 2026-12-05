@@ -268,6 +268,19 @@ func (s *Server) Routes() http.Handler {
 	tenant("POST /domain/check", "settings.manage", "custom_domain", s.checkDomain)
 	tenant("DELETE /domain", "settings.manage", "custom_domain", s.removeDomain)
 
+	// Integrations: card machines and auto-confirming UPI QR, on the restaurant's own Pine Labs / Razorpay account
+	tenant("GET /payment-devices", "settings.manage", "", s.listPaymentDevices)
+	tenant("POST /payment-devices", "settings.manage", "", s.savePaymentDevice)
+	tenant("PATCH /payment-devices/{id}", "settings.manage", "", s.savePaymentDevice)
+	tenant("DELETE /payment-devices/{id}", "settings.manage", "", s.deletePaymentDevice)
+	tenant("GET /orders/{id}/payment-devices", "payments.take", "", s.orderPaymentDevices)
+	tenant("POST /orders/{id}/device-payments", "payments.take", "", s.startDevicePayment)
+	tenant("GET /device-payments/{id}", "payments.take", "", s.getDevicePayment)
+	tenant("POST /device-payments/{id}/cancel", "payments.take", "", s.cancelDevicePayment)
+	if !s.Cfg.Production() {
+		tenant("POST /device-payments/{id}/simulate", "payments.take", "", s.simulateDevicePayment)
+	}
+
 	// Phase 6: self-order kiosks
 	tenant("GET /kiosks", "settings.manage", "kiosk", s.listKiosks)
 	tenant("POST /kiosks", "settings.manage", "kiosk", s.saveKiosk)

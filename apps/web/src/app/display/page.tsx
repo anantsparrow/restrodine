@@ -12,6 +12,8 @@ interface Data {
   branchId: string; upiId: string | null;
   restaurant: { name: string; accent: string; logoUrl: string | null; currency: string };
   order: null | { id: string; number: number; status: string; type: string; table: string | null; items: Line[]; bill: Bill };
+  /** A Razorpay QR sent from the POS for this bill: it confirms itself. */
+  devicePayment?: { status: string; qrImage: string | null; amount: number } | null;
 }
 
 /** The screen that faces the guest at the counter. It follows whatever order the POS has open. */
@@ -85,7 +87,13 @@ function Display() {
           <div className="text-center">
             <p className="text-lg text-muted">To pay</p>
             <p className="text-6xl font-semibold tracking-tight text-heading tabular-nums">{money(due, cur, { exact: true })}</p>
-            {qr && (
+            {data.devicePayment?.status === "pending" && data.devicePayment.qrImage ? (
+              <figure className="mt-6 flex flex-col items-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={data.devicePayment.qrImage} alt="UPI QR code for this amount" className="w-64 rounded-xl bg-white ring-1 ring-line" />
+                <figcaption className="mt-3 text-base text-muted">Scan with any UPI app. {money(data.devicePayment.amount, cur, { exact: true })} is filled in, and the bill closes when you pay.</figcaption>
+              </figure>
+            ) : qr && (
               <figure className="mt-6 flex flex-col items-center">
                 <div className="size-56 rounded-xl bg-white p-3 ring-1 ring-line [&_svg]:size-full" dangerouslySetInnerHTML={{ __html: qr }} />
                 <figcaption className="mt-3 text-base text-muted">Scan with any UPI app · {data.upiId}</figcaption>

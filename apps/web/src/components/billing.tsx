@@ -1,7 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Banner, Button, Dialog, Field, Input, Segmented, Select } from "@/components/ui";
-import { api, useFormError } from "@/lib/client";
+import { api, useApi, useFormError } from "@/lib/client";
 import { fromMinor, minorDigits, money, toMinor } from "@/lib/format";
 
 export interface TaxLine { name: string; rateBp: number; base: number; amount: number }
@@ -107,6 +107,30 @@ export function PaymentDialog({ orderId, bill, currency, registerOpen, terminalI
   const given = toMinor(tendered, currency);
   const change = method === "cash" && amt != null && given != null && !Number.isNaN(given) && given > amt ? given - amt : 0;
   const partial = amt != null && amt < bill.balance;
+  // Card machines and UPI QR connected under Integrations.
+  const devs = useApi<{ devices: PayDevice[]; waiting: DevicePayment | null }>(`/orders/${orderId}/payment-devices`);
+  const [sending, setSending] = useState<DevicePayment | null>(null);
+  const [devBusy, setDevBusy] = useState<string | null>(null);
+  const waiting = sending ?? devs.data?.waiting ?? null;
+  const usable = (devs.data?.devices ?? []).filter((d) => (method === "card" ? d.kind === "card" : method === "upi"));
+
+  async function send(d: PayDevice) {
+    err.clear();
+    if (amt == null || Number.isNaN(amt) || amt <= 0) return err.set({ field: "amount", message: "Enter an amount." });
+    if (amt > bill.balance) return err.set({ field: "amount", message: `That's more than the ${money(bill.balance, currency, { exact: true })} due.` });
+    setDevBusy(d.id);
+    try {
+      const r = await api<{ payment: DevicePayment }>(`/orders/${orderId}/device-payments`, { method: "POST", body: { deviceId: d.id, amount: amt, method: d.kind === "qr" ? "upi" : method } });
+      setSending(r.payment);
+    } catch (e) { err.set(e); }
+    setDevBusy(null);
+  }
+
+  if (waiting) {
+    return <DeviceWait payment={waiting} currency={currency} onClose={onClose}
+      onPaid={(b) => onDone(b, 0)}
+      onEnded={(p) => { setSending(null); void devs.reload(); err.set({ message: p.status === "cancelled" ? `Cancelled on ${p.deviceName}.` : `${p.deviceName}: ${p.message ?? "the payment didn't go through"}.` }); }} />;
+  }
 
   async function pay() {
     err.clear();
@@ -158,6 +182,19 @@ export function PaymentDialog({ orderId, bill, currency, registerOpen, terminalI
             <MoneyInput id="pay-amount" value={amount} onChange={setAmount} currency={currency} invalid={!!err.field("amount")} />
           </Field>
         )}
+        {usable.length > 0 && (
+          <div className="rounded-md ring-1 ring-line">
+            <p className="border-b border-line px-3.5 py-2 text-[12px] font-medium text-muted">{method === "card" ? "Send to a card machine" : "Send to a machine or show a QR"}</p>
+            <div className="flex flex-wrap gap-2 p-3">
+              {usable.map((d) => (
+                <Button key={d.id} busy={devBusy === d.id} disabled={!!devBusy} onClick={() => void send(d)}>
+                  {d.kind === "qr" ? `Show UPI QR` : `Send to ${d.name}`}{amt && !Number.isNaN(amt) ? ` · ${money(amt, currency, { exact: true })}` : ""}
+                </Button>
+              ))}
+            </div>
+            <p className="px-3.5 pb-3 text-[12px] text-muted">The bill closes by itself when the guest pays. If they paid some other way, record it by hand.</p>
+          </div>
+        )}
         {method === "points" ? null : method === "cash" ? (
           <Field id="pay-given" label="Cash given" error={err.field("tendered")} hint={change > 0 ? undefined : "Optional. Enter it to work out the change."}>
             <MoneyInput id="pay-given" value={tendered} onChange={setTendered} currency={currency} invalid={!!err.field("tendered")} autoFocus />
@@ -174,6 +211,70 @@ export function PaymentDialog({ orderId, bill, currency, registerOpen, terminalI
           </Field>
         )}
         {err.general && <Banner tone="bad">{err.general}</Banner>}
+      </div>
+    </Dialog>
+  );
+}
+
+export interface PayDevice { id: string; provider: string; kind: "card" | "qr"; name: string }
+export interface DevicePayment {
+  id: string; orderId: string; deviceId: string | null; deviceName: string; provider: string; kind: "card" | "qr"; amount: number;
+  method: string | null; status: "pending" | "paid" | "failed" | "cancelled"; message: string | null; qrImage: string | null; paidRef: string | null;
+}
+
+/** Waits on a card machine or QR: asks every few seconds until the provider says paid, failed or cancelled. */
+function DeviceWait({ payment, currency, onClose, onPaid, onEnded }: { payment: DevicePayment; currency: string; onClose: () => void; onPaid: (b: Bill) => void; onEnded: (p: DevicePayment) => void }) {
+  const [p, setP] = useState(payment);
+  const [busy, setBusy] = useState<"cancel" | "paid" | "failed" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const settle = (r: { payment: DevicePayment; bill?: Bill }) => {
+    setP(r.payment);
+    if (r.payment.status === "paid" && r.bill) onPaid(r.bill);
+    else if (r.payment.status === "failed" || r.payment.status === "cancelled") onEnded(r.payment);
+  };
+  useEffect(() => {
+    let live = true;
+    const id = setInterval(() => {
+      api<{ payment: DevicePayment; bill?: Bill }>(`/device-payments/${payment.id}`).then((r) => { if (live) settle(r); }).catch(() => {});
+    }, 3000);
+    return () => { live = false; clearInterval(id); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payment.id]);
+  async function act(kind: "cancel" | "paid" | "failed") {
+    setBusy(kind);
+    setError(null);
+    try {
+      settle(await api<{ payment: DevicePayment; bill?: Bill }>(`/device-payments/${p.id}/${kind === "cancel" ? "cancel" : "simulate"}`, { method: "POST", body: kind === "cancel" ? {} : { outcome: kind } }));
+    } catch (e) { setError((e as Error).message); }
+    setBusy(null);
+  }
+  const qr = p.kind === "qr";
+  return (
+    <Dialog open onClose={onClose} title={qr ? "Scan to pay" : `Waiting on ${p.deviceName}`} width={440} footer={<>
+      <Button onClick={onClose}>Hide</Button>
+      <Button busy={busy === "cancel"} disabled={!!busy} onClick={() => void act("cancel")}>Cancel payment</Button>
+    </>}>
+      <div className="space-y-4 text-center">
+        <p className="text-3xl font-semibold text-heading tabular-nums">{money(p.amount, currency, { exact: true })}</p>
+        {qr && p.qrImage ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={p.qrImage} alt="UPI QR code for this amount" className="mx-auto w-60 rounded-md ring-1 ring-line" />
+            <p className="text-sm text-muted">The guest scans with any UPI app. It's also on the customer display. <a href={p.qrImage} target="_blank" rel="noreferrer" className="underline underline-offset-2">Open the QR</a></p>
+          </>
+        ) : (
+          <p className="text-sm text-muted">Sent to {p.deviceName}. Ask the guest to tap, insert or scan on the machine.</p>
+        )}
+        <p className="flex items-center justify-center gap-2 text-[13px] text-muted"><span className="size-2 animate-pulse rounded-full bg-brand" />Waiting for the payment. The bill closes by itself.</p>
+        {p.message && <p className="text-[13px] text-muted">{p.message}</p>}
+        {p.provider === "test" && (
+          <div className="flex justify-center gap-2 rounded-md bg-subtle p-3">
+            <span className="self-center text-[12px] text-muted">Test machine:</span>
+            <Button size="sm" variant="primary" busy={busy === "paid"} disabled={!!busy} onClick={() => void act("paid")}>Guest pays</Button>
+            <Button size="sm" busy={busy === "failed"} disabled={!!busy} onClick={() => void act("failed")}>Decline</Button>
+          </div>
+        )}
+        {error && <Banner tone="bad">{error}</Banner>}
       </div>
     </Dialog>
   );

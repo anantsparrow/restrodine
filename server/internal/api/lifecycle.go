@@ -15,6 +15,7 @@ func (s *Server) RunLifecycle(ctx context.Context) {
 		s.lifecycleOnce(ctx)
 		s.billingNotices(ctx)
 		s.reconcilePayU(ctx)
+		s.reconcileDevicePayments(ctx)
 		select {
 		case <-ctx.Done():
 			return
