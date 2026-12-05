@@ -24,6 +24,8 @@ const GROUPS: NavGroup[] = [
     title: "Guests",
     items: [
       { href: "/app/reservations", label: "Reservations", Icon: IconCalendar, show: (me) => can(me, "reservations.manage") && has(me, "reservations") },
+      { href: "/app/waitlist", label: "Waitlist", Icon: IconUsers, show: (me) => (can(me, "reservations.manage") || can(me, "pos.use")) && has(me, "waitlist") },
+      { href: "/app/feedback", label: "Feedback", Icon: IconMessage, show: (me) => (can(me, "customers.view") || can(me, "reports.view")) && has(me, "feedback") },
       { href: "/app/deliveries", label: "Deliveries", Icon: IconScooter, show: (me) => can(me, "delivery.manage") && has(me, "delivery") },
       { href: "/app/customers", label: "Customers", Icon: IconUser, show: (me) => can(me, "customers.view") && has(me, "customers") },
       { href: "/app/loyalty", label: "Loyalty", Icon: IconGift, show: (me) => can(me, "customers.view") && has(me, "loyalty") },
@@ -46,6 +48,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/staff", label: "Staff", Icon: IconUsers, show: (me) => can(me, "staff.manage") },
       { href: "/app/roles", label: "Roles", Icon: IconLock, show: (me) => can(me, "staff.manage") },
       { href: "/app/branches", label: "Branches", Icon: IconMapPin },
+      { href: "/app/print-studio", label: "Print studio", Icon: IconLayers, show: (me) => can(me, "settings.manage") },
       { href: "/app/printers", label: "Printers", Icon: IconPrint, show: (me) => can(me, "settings.manage") },
       { href: "/app/devices", label: "Devices", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "multi_pos", "kiosk") },
       { href: "/app/domain", label: "Domain", Icon: IconGlobe, show: (me) => can(me, "settings.manage") && has(me, "custom_domain") },

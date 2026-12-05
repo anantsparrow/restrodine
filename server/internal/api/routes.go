@@ -271,6 +271,18 @@ func (s *Server) Routes() http.Handler {
 	v1("GET /v1/reports/summary", "reports:read", "reports.view", "reports", s.reportSummary)
 	v1("GET /v1/inventory", "inventory:read", "inventory.view", "inventory", s.listStock)
 
+	// Guest experience: feedback, waitlist, dish suggestions
+	tenant("GET /feedback", "customers.view|reports.view", "feedback", s.listFeedback)
+	tenant("PUT /feedback-settings", "settings.manage", "feedback", s.putFeedbackSettings)
+	tenant("POST /feedback/{id}/resolve", "customers.manage|reports.view", "feedback", s.resolveFeedback)
+	tenant("GET /waitlist", "reservations.manage|pos.use", "waitlist", s.listWaitlist)
+	tenant("POST /waitlist", "reservations.manage|pos.use", "waitlist", s.addToWaitlist)
+	tenant("POST /waitlist/{id}/status", "reservations.manage|pos.use", "waitlist", s.setWaitStatus)
+	tenant("PUT /waitlist-settings", "settings.manage", "waitlist", s.putWaitlistSettings)
+	tenant("GET /menu/pairings", "menu.view", "upsell", s.getPairings)
+	tenant("PUT /menu/items/{id}/pairings", "menu.manage", "upsell", s.putPairings)
+	tenant("PUT /menu/upsell", "menu.manage", "upsell", s.putUpsell)
+
 	tenant("GET /dashboard", "", "", s.dashboard)
 	tenant("GET /owner", "reports.view", "reports", s.owner)
 	tenant("GET /reports/summary", "reports.view", "reports", s.reportSummary)
@@ -294,6 +306,12 @@ func (s *Server) Routes() http.Handler {
 	h("POST /public/orders/{token}/pay", s.guestPay)
 	h("POST /public/orders/{token}/razorpay", s.guestRazorpayVerify)
 	h("POST /public/orders/{token}/simulate", s.guestSimulate)
+	h("POST /public/orders/{token}/feedback", s.guestFeedback)
+	h("POST /public/orders/{token}/feedback/google", s.guestFeedbackGoogle)
+	h("GET /public/wait/{token}", s.publicWait)
+	h("POST /public/wait/{token}/cancel", s.publicWaitCancel)
+	h("GET /public/r/{slug}/waitlist", s.publicJoinInfo)
+	h("POST /public/r/{slug}/waitlist", s.publicJoin)
 
 	// Platform admin
 	admin("GET /admin/overview", s.adminOverview)

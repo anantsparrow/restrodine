@@ -8,7 +8,7 @@ import { api, useApi, useFormError } from "@/lib/client";
 
 interface Settings {
   pricesIncludeTax: boolean; serviceChargeBp: number; serviceChargeTypes: string[]; serviceChargeTaxable: boolean; roundTotal: boolean;
-  billPrefix: string; fyStartMonth: number; billHeader: string; billFooter: string; requireRegister: boolean; upiId: string;
+  billPrefix: string; fyStartMonth: number; billHeader: string; billFooter: string; requireRegister: boolean; upiId: string; payAtTable: boolean; autoClose: boolean;
 }
 interface Group { id: string; name: string; isDefault: boolean; components: { name: string; rateBp: number }[]; items: number }
 interface Data { settings: Settings; taxGroups: Group[]; taxId: string | null; country: string }
@@ -95,6 +95,12 @@ export default function TaxesPage() {
             </Row>
             <Row title="Cash needs an open register" hint="Staff can't take cash until the register is opened with a float.">
               <Switch checked={s.requireRegister} onChange={(v) => set("requireRegister", v)} label="Cash needs an open register" />
+            </Row>
+            <Row title="Pay at the table" hint={`Bills print a QR code. Guests scan it to see the bill on their phone, pay it${india ? " by UPI or" : ""} online, and rate their visit.`}>
+              <Switch checked={s.payAtTable} onChange={(v) => set("payAtTable", v)} label="Pay at the table" />
+            </Row>
+            <Row title="Close tables paid online" hint="When a guest pays the whole bill online after the food is out, the order closes and the table frees up.">
+              <Switch checked={s.autoClose} onChange={(v) => set("autoClose", v)} label="Close tables paid online" />
             </Row>
           </div>
         </Card>

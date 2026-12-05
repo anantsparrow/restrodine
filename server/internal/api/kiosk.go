@@ -91,7 +91,7 @@ func (s *Server) kioskMenu(w http.ResponseWriter, r *http.Request) error {
 		"restaurant": map[string]any{"name": g.Name, "currency": g.Currency, "logoUrl": mediaURL(g.Settings.Logo), "accent": g.Settings.Accent},
 		"kiosk":      map[string]any{"name": g.Kiosk.Name, "dineIn": g.Kiosk.DineIn, "payOnline": g.Kiosk.PayOnline && online && g.has("online_payments"), "askPhone": g.Settings.AskPhone},
 		"open":       open, "reason": reason,
-		"categories": shown, "groups": groups,
+		"categories": shown, "groups": groups, "pairings": s.guestPairings(ctx, g),
 	})
 }
 

@@ -722,9 +722,9 @@ func (s *Server) putBillingSettings(w http.ResponseWriter, r *http.Request) erro
 		return invalid("upiId", "A UPI ID looks like name@bank.")
 	}
 	if _, err := s.DB.Exec(ctx, `UPDATE billing_settings SET upi_id=$12, prices_include_tax=$2, service_charge_bp=$3, service_charge_types=$4, service_charge_taxable=$5, round_total=$6,
-		bill_prefix=$7, fy_start_month=$8, bill_header=$9, bill_footer=$10, require_register=$11, updated_at=now() WHERE restaurant_id=$1`,
+		bill_prefix=$7, fy_start_month=$8, bill_header=$9, bill_footer=$10, require_register=$11, pay_at_table=$13, auto_close=$14, updated_at=now() WHERE restaurant_id=$1`,
 		t.RestaurantID, b.PricesIncludeTax, b.ServiceChargeBp, b.ServiceChargeTypes, b.ServiceChargeTaxable, b.RoundTotal, prefix, b.FYStartMonth,
-		truncate(strings.TrimSpace(b.BillHeader), 300), truncate(strings.TrimSpace(b.BillFooter), 300), b.RequireRegister, nullable(upi)); err != nil {
+		truncate(strings.TrimSpace(b.BillHeader), 300), truncate(strings.TrimSpace(b.BillFooter), 300), b.RequireRegister, nullable(upi), b.PayAtTable, b.AutoClose); err != nil {
 		return err
 	}
 	if _, err := s.DB.Exec(ctx, `UPDATE restaurants SET tax_id=$2 WHERE id=$1`, t.RestaurantID, nullable(taxID)); err != nil {

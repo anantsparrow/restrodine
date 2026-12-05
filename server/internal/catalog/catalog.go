@@ -40,6 +40,12 @@ var Features = []Feature{
 	{"custom_domain", "Custom domain", "Modules", 6},
 	{"api", "REST API and webhooks", "Platform", 7},
 	{"ai_insights", "AI insights", "Platform", 7},
+	{"feedback", "Guest feedback and Google reviews", "Guests", 8},
+	{"waitlist", "Waitlist", "Guests", 8},
+	{"upsell", "Dish suggestions", "Ordering", 8},
+	{"attendance", "Shifts and attendance", "Operations", 8},
+	{"accounting_export", "GST returns and Tally export", "Insights", 8},
+	{"aggregators", "Swiggy and Zomato orders", "Modules", 8},
 }
 
 // Limit is a countable cap a plan sets. A plan without the key is unlimited.
@@ -87,6 +93,7 @@ var Permissions = []Permission{
 	{"settings.manage", "Edit restaurant settings", "Admin"},
 	{"billing.manage", "Manage the subscription", "Admin"},
 	{"api.manage", "Manage API keys and webhooks", "Admin"},
+	{"shifts.manage", "Plan shifts and edit attendance", "Admin"},
 }
 
 // DefaultRoles are created for every new restaurant. Owner gets everything and cannot be edited.
@@ -94,7 +101,7 @@ var DefaultRoles = []struct {
 	Name  string
 	Perms []string
 }{
-	{"Manager", []string{"orders.view", "orders.manage", "pos.use", "payments.take", "discounts.give", "kitchen.view", "menu.view", "menu.manage", "tables.manage", "reservations.manage", "delivery.manage", "customers.view", "customers.manage", "reports.view", "cash.manage", "expenses.manage", "staff.manage", "inventory.view", "inventory.manage"}},
+	{"Manager", []string{"orders.view", "orders.manage", "pos.use", "payments.take", "discounts.give", "kitchen.view", "menu.view", "menu.manage", "tables.manage", "reservations.manage", "delivery.manage", "customers.view", "customers.manage", "reports.view", "cash.manage", "expenses.manage", "staff.manage", "inventory.view", "inventory.manage", "shifts.manage"}},
 	{"Cashier", []string{"orders.view", "orders.manage", "pos.use", "payments.take", "menu.view", "delivery.manage", "customers.view", "cash.manage"}},
 	{"Waiter", []string{"orders.view", "orders.manage", "menu.view", "reservations.manage", "customers.view"}},
 	{"Chef", []string{"orders.view", "kitchen.view", "menu.view", "inventory.view"}},

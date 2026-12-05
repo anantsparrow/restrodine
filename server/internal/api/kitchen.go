@@ -405,7 +405,7 @@ func (s *Server) posBootstrap(w http.ResponseWriter, r *http.Request) error {
 	}
 	return ok(w, map[string]any{"branchId": branch, "branches": branches, "areas": areas, "tables": tables, "open": open,
 		"categories": cats, "groups": groups, "currency": t.Currency, "kitchen": t.Has("kot"), "registerOpen": registerOpen, "terminals": terminals,
-		"billing": billing})
+		"billing": billing, "pairings": s.tenantPairings(ctx, t)})
 }
 
 func (s *Server) posCreateOrder(w http.ResponseWriter, r *http.Request) error {

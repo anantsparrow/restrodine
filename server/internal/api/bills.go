@@ -32,13 +32,15 @@ type billingSettings struct {
 	BillFooter           string   `json:"billFooter"`
 	RequireRegister      bool     `json:"requireRegister"`
 	UpiID                string   `json:"upiId"`
+	PayAtTable           bool     `json:"payAtTable"` // bills carry a QR code to pay and rate on the guest's phone
+	AutoClose            bool     `json:"autoClose"`  // a table order paid in full online is closed
 }
 
 func loadBillingSettings(ctx context.Context, q dbtx, restaurantID string) (*billingSettings, error) {
 	b := &billingSettings{}
-	err := q.QueryRow(ctx, `SELECT prices_include_tax, service_charge_bp, service_charge_types, service_charge_taxable, round_total, bill_prefix, fy_start_month, bill_header, bill_footer, require_register, coalesce(upi_id,'')
+	err := q.QueryRow(ctx, `SELECT prices_include_tax, service_charge_bp, service_charge_types, service_charge_taxable, round_total, bill_prefix, fy_start_month, bill_header, bill_footer, require_register, coalesce(upi_id,''), pay_at_table, auto_close
 		FROM billing_settings WHERE restaurant_id=$1`, restaurantID).
-		Scan(&b.PricesIncludeTax, &b.ServiceChargeBp, &b.ServiceChargeTypes, &b.ServiceChargeTaxable, &b.RoundTotal, &b.BillPrefix, &b.FYStartMonth, &b.BillHeader, &b.BillFooter, &b.RequireRegister, &b.UpiID)
+		Scan(&b.PricesIncludeTax, &b.ServiceChargeBp, &b.ServiceChargeTypes, &b.ServiceChargeTaxable, &b.RoundTotal, &b.BillPrefix, &b.FYStartMonth, &b.BillHeader, &b.BillFooter, &b.RequireRegister, &b.UpiID, &b.PayAtTable, &b.AutoClose)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Every restaurant gets a row at signup; this only covers a race with a brand-new one.
 		if _, err := q.Exec(ctx, `SELECT rd_seed_billing($1)`, restaurantID); err != nil {
@@ -595,7 +597,7 @@ func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string)
 		"order": map[string]any{"number": o.Number, "type": o.Type, "status": o.Status, "table": o.Table, "customerName": o.Customer, "customerPhone": o.Phone, "cashier": o.Cashier, "createdAt": o.CreatedAt,
 			"deliveryAddress": o.Address, "deliveryLandmark": o.Landmark, "driver": o.Driver},
 		"items": items, "bill": bill, "currency": re.Currency,
-		"header": bs.BillHeader, "footer": bs.BillFooter,
+		"header": bs.BillHeader, "footer": bs.BillFooter, "payUrl": s.payLink(ctx, restaurantID, orderID, bs, o.Status),
 	}, nil
 }
 

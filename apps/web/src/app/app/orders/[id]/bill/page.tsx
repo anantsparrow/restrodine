@@ -1,4 +1,5 @@
 "use client";
+import { QR } from "@/components/qr";
 import { fmtPhone } from "@/components/guests";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -13,7 +14,7 @@ interface BillDoc {
   restaurant: { name: string; branch: string; address: string | null; phone: string | null; taxId: string | null; country: string; timezone: string };
   order: { number: number; type: string; status: string; table: string | null; customerName: string | null; customerPhone: string | null; cashier: string | null; createdAt: string;
     deliveryAddress?: string | null; deliveryLandmark?: string | null; driver?: string | null };
-  items: Line[]; bill: Bill; currency: string; header: string; footer: string;
+  items: Line[]; bill: Bill; currency: string; header: string; footer: string; payUrl?: string;
 }
 
 /** The guest's bill. Printing gives the order its bill number if it has none yet. */
@@ -101,6 +102,12 @@ export default function BillPrint() {
             ))}
             {b.balance > 0 && <p className="flex justify-between font-bold"><span>Balance due</span><span>{m(b.balance)}</span></p>}
           </>
+        )}
+        {doc.payUrl && (
+          <div className="mt-3 flex flex-col items-center gap-1 border-t border-dashed border-black/40 pt-3">
+            <p className="font-bold">{b.balance > 0 ? "Scan to pay and rate us" : "Scan to rate your visit"}</p>
+            <QR text={doc.payUrl} size={112} />
+          </div>
         )}
         {doc.footer && <p className="mt-3 text-center whitespace-pre-line">{doc.footer}</p>}
       </article>

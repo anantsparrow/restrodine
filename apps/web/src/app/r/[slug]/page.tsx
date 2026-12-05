@@ -10,6 +10,7 @@ import { money } from "@/lib/format";
 import { type CartLine, type GuestCheckout, type GuestMenu, onAccent, recentOrders, rememberOrder, useCart } from "@/lib/guest";
 import { type MenuItem, fromPrice } from "@/lib/menu";
 import { ItemSheet } from "@/components/item-sheet";
+import { needsChoice, suggest } from "@/lib/suggest";
 
 function GuestMenuPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -197,7 +198,8 @@ function GuestMenuPage() {
       {open && <ItemSheet item={open} groups={data.groups} currency={cur} accent={accent} ink={ink} canOrder={canOrder} onClose={() => setOpen(null)} onAdd={(l) => { cart.add(l); setOpen(null); }} />}
       {cartOpen && (
         <CartSheet data={data} slug={slug} table={table} cart={cart} accent={accent} ink={ink} onClose={() => setCartOpen(false)}
-          onPlaced={(token, number) => { rememberOrder(slug, token, number); cart.clear(); router.push(`/r/${slug}/order/${token}`); }} />
+          onPlaced={(token, number) => { rememberOrder(slug, token, number); cart.clear(); router.push(`/r/${slug}/order/${token}`); }}
+          onOpenItem={(it) => { setCartOpen(false); setOpen(it); }} />
       )}
       {waiterOpen && <WaiterSheet slug={slug} table={table} tableName={data.table} accent={accent} ink={ink} onClose={() => setWaiterOpen(false)} />}
     </div>
@@ -206,7 +208,8 @@ function GuestMenuPage() {
 
 /* ---------------------------------------------------------------- cart */
 
-function CartSheet({ data, slug, table, cart, accent, ink, onClose, onPlaced }: { data: GuestMenu; slug: string; table: string; cart: ReturnType<typeof useCart>; accent: string; ink: string; onClose: () => void; onPlaced: (token: string, number: number) => void }) {
+function CartSheet({ data, slug, table, cart, accent, ink, onClose, onPlaced, onOpenItem }: { data: GuestMenu; slug: string; table: string; cart: ReturnType<typeof useCart>; accent: string; ink: string; onClose: () => void; onPlaced: (token: string, number: number) => void; onOpenItem: (it: MenuItem) => void }) {
+  const ideas = suggest(data.pairings, cart.lines.map((l) => l.itemId), data.categories);
   const o = data.ordering, cur = data.restaurant.currency;
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -292,6 +295,26 @@ function CartSheet({ data, slug, table, cart, accent, ink, onClose, onPlaced }: 
           </li>
         ))}
       </ul>
+      {ideas.length > 0 && (
+        <div className="border-t border-line px-5 py-4">
+          <p className="mb-2.5 text-[13px] font-semibold text-heading">Goes well with</p>
+          <div className="-mx-5 flex gap-2.5 overflow-x-auto px-5 pb-1">
+            {ideas.map((it) => (
+              <button key={it.id} type="button" onClick={() => (needsChoice(it, data.groups) ? onOpenItem(it) : cart.add({ itemId: it.id, variantId: "", options: [], quantity: 1, note: "", name: it.name, detail: "", unit: it.price }))}
+                className="flex w-[150px] shrink-0 flex-col overflow-hidden rounded-xl text-left ring-1 ring-line">
+                {it.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={it.imageUrl} alt="" className="h-20 w-full object-cover" />
+                ) : <span className="h-2 w-full" style={{ background: accent, opacity: 0.25 }} />}
+                <span className="flex flex-1 flex-col px-3 py-2">
+                  <span className="line-clamp-2 text-[13px] font-medium text-heading">{it.name}</span>
+                  <span className="mt-auto flex items-center justify-between pt-1 text-[13px] tabular-nums"><span className="text-muted">{money(it.variants[0]?.price ?? it.price, cur)}</span><span className="font-semibold" style={{ color: accent }}>+ Add</span></span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="space-y-3 border-t border-line px-5 py-4">
         {canDeliver && o.takeaway && (
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="How you get your order">

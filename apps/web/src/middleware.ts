@@ -73,7 +73,7 @@ export async function middleware(req: NextRequest) {
   }
   if (path === `/r/${slug}` || path.startsWith(`/r/${slug}/`)) return NextResponse.next();
   const guest = path === "/" ? "" : path;
-  if (guest === "" || guest === "/book" || guest.startsWith("/order/") || guest.startsWith("/booking/")) {
+  if (guest === "" || guest === "/book" || guest === "/wait" || guest.startsWith("/wait/") || guest.startsWith("/order/") || guest.startsWith("/booking/")) {
     const url = req.nextUrl.clone();
     url.pathname = `/r/${slug}${guest}`;
     return NextResponse.rewrite(url);

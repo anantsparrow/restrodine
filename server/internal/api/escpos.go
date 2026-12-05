@@ -37,6 +37,23 @@ func (e *escpos) rule(ch byte) *escpos  { return e.line(strings.Repeat(string(ch
 func (e *escpos) cut() *escpos          { e.feed(4); e.b.Write([]byte{0x1d, 0x56, 0x42, 0x00}); return e }
 func (e *escpos) drawer() *escpos       { e.b.Write([]byte{0x1b, 0x70, 0x00, 0x19, 0xfa}); return e } // pulse pin 2
 func (e *escpos) bytes() []byte         { return e.b.Bytes() }
+
+// qr prints a QR code with the printer's own QR support (GS ( k, model 2), which most ESC/POS printers
+// since about 2012 have. Older printers skip it and print nothing in its place.
+func (e *escpos) qr(data string) *escpos {
+	if len(data) > 700 {
+		return e
+	}
+	e.b.Write([]byte{0x1d, 0x28, 0x6b, 4, 0, 0x31, 0x41, 0x32, 0x00}) // model 2
+	e.b.Write([]byte{0x1d, 0x28, 0x6b, 3, 0, 0x31, 0x43, 6})          // module size 6 dots
+	e.b.Write([]byte{0x1d, 0x28, 0x6b, 3, 0, 0x31, 0x45, 0x31})       // error correction M
+	n := len(data) + 3
+	e.b.Write([]byte{0x1d, 0x28, 0x6b, byte(n % 256), byte(n / 256), 0x31, 0x50, 0x30})
+	e.b.WriteString(data)
+	e.b.Write([]byte{0x1d, 0x28, 0x6b, 3, 0, 0x31, 0x51, 0x30}) // print it
+	return e
+}
+
 func b2i(v bool) byte {
 	if v {
 		return 1

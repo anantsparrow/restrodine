@@ -276,7 +276,7 @@ func (s *Server) guestMenu(w http.ResponseWriter, r *http.Request) error {
 		"booking": booking,
 		"restaurant": map[string]any{"name": g.Name, "slug": g.Slug, "currency": g.Currency, "address": g.Address, "phone": g.Phone,
 			"logoUrl": mediaURL(g.Settings.Logo), "coverUrl": mediaURL(g.Settings.Cover), "accent": g.Settings.Accent, "welcome": g.Settings.Welcome},
-		"table": g.TableName,
+		"table": g.TableName, "pairings": s.guestPairings(ctx, g),
 		"ordering": map[string]any{"open": open, "reason": reason, "payMode": payMode, "askName": g.Settings.AskName, "askPhone": g.Settings.AskPhone, "waiter": g.TableID != nil && g.has("waiter_requests"),
 			"takeaway": g.TableID == nil && g.Settings.Takeaway, "delivery": deliveryOut(g)},
 		"categories": shown, "groups": groups,
@@ -591,6 +591,9 @@ func (s *Server) settleGuest(ctx context.Context, payID, gatewayPayment string) 
 	if err := autoAccept(ctx, tx, orderID, auto && slices.Contains(feats, "kot")); err != nil {
 		return err
 	}
+	if _, err := closeIfSettled(ctx, tx, orderID); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -663,8 +666,18 @@ func (s *Server) guestOrderView(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	_, _, _, online := s.guestGateway(o.Settings)
-	canPay := online && slices.Contains(o.Features, "online_payments") && o.Settings.PayMode != "later" && o.PaymentStatus != "paid" && o.Status != "cancelled"
+	bs, err := loadBillingSettings(ctx, s.DB, o.RestaurantID)
+	if err != nil {
+		return err
+	}
+	canPay := online && slices.Contains(o.Features, "online_payments") && (o.Settings.PayMode != "later" || bs.PayAtTable) && o.PaymentStatus != "paid" && o.Status != "cancelled"
+	extras, err := s.guestBillExtras(ctx, o, o.Status, o.PaymentStatus, canPay)
+	if err != nil {
+		return err
+	}
+	canPay = extras["canPay"].(bool)
 	return ok(w, map[string]any{
+		"due": extras["due"], "upi": extras["upi"], "feedback": extras["feedback"],
 		"number": number, "status": o.Status, "type": typ, "table": table, "name": name, "items": items, "subtotal": subtotal, "total": o.Total, "bill": bill,
 		"delivery": map[string]any{"status": dstatus, "address": daddr, "driver": driver},
 		"currency": o.Currency, "paymentStatus": o.PaymentStatus, "createdAt": created, "canPay": canPay, "cancelReason": reason,
@@ -689,11 +702,24 @@ func (s *Server) guestPay(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if g.Settings.PayMode == "later" {
+	bs, err := loadBillingSettings(ctx, s.DB, o.RestaurantID)
+	if err != nil {
+		return err
+	}
+	if g.Settings.PayMode == "later" && !bs.PayAtTable {
 		return Err(409, "no_online_payment", "Please pay at the counter.")
 	}
+	// What's left to pay: part of a table's bill may already be paid at the counter.
+	var paid int64
+	if err := s.DB.QueryRow(ctx, `SELECT paid_amount FROM orders WHERE id=$1`, o.ID).Scan(&paid); err != nil {
+		return err
+	}
+	due := o.Total - paid
+	if due <= 0 {
+		return Err(409, "not_payable", "This bill is already paid.")
+	}
 	_, _ = s.DB.Exec(ctx, `UPDATE guest_payments SET status='failed' WHERE order_id=$1 AND status='pending'`, o.ID)
-	co, err := s.startGuestPayment(ctx, g, o.ID, r.PathValue("token"), o.Total)
+	co, err := s.startGuestPayment(ctx, g, o.ID, r.PathValue("token"), due)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import { api, ApiError, useApi } from "@/lib/client";
 import { type Terminal, savedTill, saveTill } from "@/lib/till";
 import { printBill, printKot } from "@/lib/print";
 import { OptionsDialog } from "@/components/options-dialog";
+import { suggest } from "@/lib/suggest";
 import { type OfflineBilling, offlineBill } from "@/lib/bill-math";
 import { cachedPos, cachePos, discardOffline, newRef, nextLocalNo, type OfflineOrder, printOfflineReceipt, readOutbox, saveOffline, useOffline } from "@/lib/offline";
 import { money } from "@/lib/format";
@@ -24,7 +25,7 @@ interface PosData {
   branchId: string; branches: { id: string; name: string }[]; areas: { id: string; name: string }[];
   tables: { id: string; areaId: string | null; name: string; seats: number }[]; open: OpenOrder[];
   categories: Category[]; groups: Group[]; currency: string; kitchen: boolean; registerOpen: boolean | null;
-  terminals: Terminal[]; billing: OfflineBilling;
+  terminals: Terminal[]; billing: OfflineBilling; pairings?: Record<string, string[]>;
 }
 
 interface NewLine { key: string; itemId: string; variantId: string; options: string[]; quantity: number; note: string; name: string; detail: string; unit: number }
@@ -548,6 +549,17 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
                   </li>
                 ))}
               </ul>
+              {(() => {
+                const ideas = suggest(data.pairings, [...lines.map((l) => l.itemId), ...(o?.items ?? []).map((x) => (x as { itemId?: string }).itemId ?? "")].filter(Boolean), data.categories);
+                return ideas.length > 0 ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[12px] text-muted">Suggest:</span>
+                    {ideas.map((it) => (
+                      <button key={it.id} type="button" onClick={() => tapItem(it)} className="rounded-full px-2.5 py-1 text-[12px] font-medium text-brand ring-1 ring-inset ring-brand/40 hover:bg-brand-soft">+ {it.name}</button>
+                    ))}
+                  </div>
+                ) : null;
+              })()}
             </section>
           )}
 

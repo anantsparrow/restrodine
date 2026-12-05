@@ -14,6 +14,8 @@ interface GuestOrder {
   items: { name: string; variant: string | null; modifiers: { name: string }[]; quantity: number; note: string | null; lineTotal: number }[];
   restaurant: { name: string; slug: string; accent: string; logoUrl: string | null };
   delivery?: { status: string | null; address: string | null; driver: string | null };
+  due: number; upi: { link: string; id: string } | null;
+  feedback: { given: number | null; googleReviewUrl: string | null } | null;
 }
 
 const STEPS = [
@@ -179,16 +181,94 @@ function OrderStatus() {
             <p className="text-sm text-muted">{isDelivery ? (o.canPay ? "Pay now, or pay the driver when your order arrives." : "Pay the driver when your order arrives.") : o.canPay ? "Pay now, or pay at your table or the counter." : "Pay at your table or the counter."}</p>
           ) : null}
           {o.canPay && !simulate && o.paymentStatus !== "paid" && (
-            <AccentButton accent={accent} ink={ink} className="mt-3 w-full" disabled={busy} onClick={() => void pay()}>{busy ? "Opening payment…" : `Pay ${money(o.total, o.currency)} now`}</AccentButton>
+            <AccentButton accent={accent} ink={ink} className="mt-3 w-full" disabled={busy} onClick={() => void pay()}>{busy ? "Opening payment…" : `Pay ${money(o.due, o.currency)} now`}</AccentButton>
+          )}
+          {o.upi && o.paymentStatus !== "paid" && !cancelled && (
+            <div className="mt-3">
+              <a href={o.upi.link} className={`flex h-12 w-full items-center justify-center rounded-xl text-[15px] font-semibold ${o.canPay ? "text-heading ring-1 ring-line-strong" : ""}`} style={o.canPay ? undefined : { background: accent, color: ink }}>
+                Pay {money(o.due, o.currency)} with a UPI app
+              </a>
+              <p className="mt-1.5 text-center text-[12px] text-muted">To {o.upi.id}. Show the payment to your server so they can close the bill.</p>
+            </div>
           )}
           {payErr && <p role="alert" className="mt-2 text-[13px] text-bad">{payErr}</p>}
         </div>
       </section>
 
+      {o.feedback && <Feedback token={token} feedback={o.feedback} accent={accent} ink={ink} onDone={load} />}
+
       <p className="mt-6 text-center text-[13px] text-muted">
         <Link href={menuHref} className="font-medium" style={{ color: accent }}>Order something else</Link>
       </p>
     </div>
+  );
+}
+
+function Stars({ value, onChange, label, size = 36 }: { value: number; onChange: (v: number) => void; label: string; size?: number }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex gap-1">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} star${n === 1 ? "" : "s"}`} onClick={() => onChange(n)} className="p-0.5">
+          <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3L2.9 9.5l6.3-.9z" fill={n <= value ? "#f5b301" : "none"} stroke={n <= value ? "#f5b301" : "var(--color-line-strong)"} strokeWidth="1.4" strokeLinejoin="round" /></svg>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Rate the visit once the bill is paid. Everyone is offered the Google link afterwards, whatever they rated. */
+function Feedback({ token, feedback, accent, ink, onDone }: { token: string; feedback: { given: number | null; googleReviewUrl: string | null }; accent: string; ink: string; onDone: () => void }) {
+  const [rating, setRating] = useState(0);
+  const [food, setFood] = useState(0);
+  const [service, setService] = useState(0);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+  const google = feedback.googleReviewUrl;
+  if (feedback.given || sent) {
+    return (
+      <section className="mx-5 mt-6 rounded-xl px-4 py-5 text-center ring-1 ring-line">
+        <p className="text-[15px] font-semibold text-heading">Thank you for the feedback</p>
+        {google && (
+          <>
+            <p className="mt-1 text-sm text-muted">Would you share it on Google too? It helps other guests find us.</p>
+            <a href={google} target="_blank" rel="noopener noreferrer" onClick={() => void api(`/public/orders/${token}/feedback/google`, { method: "POST", body: {} }).catch(() => {})}
+              className="mt-3 inline-flex h-11 items-center rounded-xl px-5 text-sm font-semibold" style={{ background: accent, color: ink }}>Write a Google review</a>
+          </>
+        )}
+      </section>
+    );
+  }
+  async function send() {
+    if (!rating) return setErr("Tap the stars to rate your visit.");
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/public/orders/${token}/feedback`, { method: "POST", body: { rating, food, service, comment } });
+      setSent(true);
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="mx-5 mt-6 rounded-xl px-4 py-5 ring-1 ring-line" aria-label="Rate your visit">
+      <p className="text-[15px] font-semibold text-heading">How was your visit?</p>
+      <div className="mt-3"><Stars value={rating} onChange={setRating} label="Overall" /></div>
+      {rating > 0 && (
+        <div className="mt-4 space-y-3">
+          <div className="flex items-center justify-between"><span className="text-sm text-muted">Food</span><Stars value={food} onChange={setFood} label="Food" size={24} /></div>
+          <div className="flex items-center justify-between"><span className="text-sm text-muted">Service</span><Stars value={service} onChange={setService} label="Service" size={24} /></div>
+          <textarea value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} rows={3} placeholder={rating <= 3 ? "What should we have done better?" : "Anything you'd like to tell the team?"}
+            className="w-full rounded-lg bg-subtle px-3 py-2 text-sm text-heading outline-none placeholder:text-faint focus:ring-2" style={{ ["--tw-ring-color" as string]: accent }} />
+          <AccentButton accent={accent} ink={ink} className="w-full" disabled={busy} onClick={() => void send()}>{busy ? "Sending…" : "Send"}</AccentButton>
+        </div>
+      )}
+      {err && <p role="alert" className="mt-2 text-[13px] text-bad">{err}</p>}
+    </section>
   );
 }
 

@@ -30,6 +30,7 @@ var messageEvents = []struct{ Key, Label, Example string }{
 	{"order_ready", "Order ready", "Spice Route Cafe: your order #47 is ready. Please collect it at the counter."},
 	{"out_for_delivery", "Out for delivery", "Spice Route Cafe: your order #47 is on its way."},
 	{"booking_confirmed", "Booking confirmed", "Spice Route Cafe: your table for 4 is booked for Fri 6 Dec, 8:00 pm."},
+	{"table_ready", "Waitlist: table ready (SMS)", "Spice Route Cafe: Priya, your table is ready. Please come to the host stand."},
 }
 
 const messagesPerDay = 2000 // a restaurant's cap, so a mistake can't run up a large bill with their provider
@@ -54,7 +55,7 @@ type messagingSettings struct {
 }
 
 func loadMessaging(ctx context.Context, q dbtx, rid string) (*messagingSettings, error) {
-	m := &messagingSettings{SMSTemplates: map[string]string{}, WATemplates: map[string]msgTemplate{}, Events: []string{"order_ready", "booking_confirmed", "out_for_delivery"}}
+	m := &messagingSettings{SMSTemplates: map[string]string{}, WATemplates: map[string]msgTemplate{}, Events: []string{"order_ready", "booking_confirmed", "out_for_delivery", "table_ready"}}
 	var provider, account, sender, phoneID, smsSecret, waToken *string
 	var waT, smsT []byte
 	err := q.QueryRow(ctx, `SELECT sms_enabled, sms_provider, sms_account, sms_secret, sms_sender, wa_enabled, wa_phone_id, wa_token, wa_templates, sms_templates, events
@@ -355,6 +356,10 @@ func (s *Server) queueMessages(ctx context.Context) error {
 			SELECT 'booking_confirmed', r.id, r.phone, r.party_size::text, to_char(r.starts_at AT TIME ZONE ms.timezone, 'Dy FMDD Mon, FMHH12:MI am'), '', r.updated_at
 			FROM reservations r
 			WHERE r.status='confirmed' AND r.updated_at > now() - interval '30 minutes' AND r.starts_at > now() AND r.restaurant_id=ms.restaurant_id AND 'booking_confirmed' = ANY(ms.events)
+			UNION ALL
+			SELECT 'table_ready', w.id, w.phone, w.name, '', '', w.called_at
+			FROM waitlist w
+			WHERE w.status='called' AND w.called_at > now() - interval '30 minutes' AND w.restaurant_id=ms.restaurant_id AND 'table_ready' = ANY(ms.events)
 		) ev ON true
 		WHERE ev.phone IS NOT NULL AND NOT EXISTS (SELECT 1 FROM message_outbox x WHERE x.ref_id=ev.ref_id AND x.event=ev.event)
 		LIMIT 500`)
@@ -397,6 +402,9 @@ func (s *Server) queueMessages(ctx context.Context) error {
 			if !ch.on || !slices.Contains(p.features, ch.feat) {
 				continue
 			}
+			if p.event == "table_ready" && ch.name != "sms" {
+				continue // waitlist calls go by SMS only
+			}
 			if _, err := s.DB.Exec(ctx, `INSERT INTO message_outbox (restaurant_id, channel, to_phone, event, params, body, ref_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
 				ON CONFLICT (ref_id, event, channel) WHERE ref_id IS NOT NULL DO NOTHING`, p.rid, ch.name, to, p.event, params, body, p.ref); err != nil {
 				return err
@@ -423,6 +431,8 @@ func messageText(event, restaurant, p1, p2, p3 string) ([]string, string) {
 			return []string{restaurant, p1, p2}, fmt.Sprintf("%s: your order #%s is on its way with %s.", restaurant, p1, p2)
 		}
 		return []string{restaurant, p1, ""}, fmt.Sprintf("%s: your order #%s is on its way.", restaurant, p1)
+	case "table_ready":
+		return []string{restaurant, p1}, fmt.Sprintf("%s: %s, your table is ready. Please come to the host stand.", restaurant, p1)
 	case "booking_confirmed":
 		return []string{restaurant, p1, p2}, fmt.Sprintf("%s: your table for %s is booked for %s.", restaurant, p1, p2)
 	}

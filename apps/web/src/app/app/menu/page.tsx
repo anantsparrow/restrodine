@@ -286,6 +286,13 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
   const [taxGroupId, setTaxGroupId] = useState(item.taxGroupId ?? "");
   const [code, setCode] = useState(item.code ?? "");
   const [active, setActive] = useState(item.isActive ?? true);
+  const { me } = useMe();
+  const canPair = (me?.restaurant?.plan.features ?? []).includes("upsell");
+  const { data: pairData } = useApi<{ picks: Record<string, string[]>; suggested: Record<string, string[]> }>(canPair ? "/menu/pairings" : null);
+  const [pairs, setPairs] = useState<string[] | null>(null);
+  const myPairs = pairs ?? (item.id ? pairData?.picks[item.id] ?? [] : []);
+  const autoPairs = item.id ? (pairData?.suggested[item.id] ?? []).filter((x) => !myPairs.includes(x)) : [];
+  const allItems = data.categories.flatMap((c) => c.items).filter((i) => i.id !== item.id);
   const [busy, setBusy] = useState(false);
   const err = useFormError();
   const toast = useToast();
@@ -307,7 +314,9 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
     };
     setBusy(true);
     try {
-      await api(item.id ? `/menu/items/${item.id}` : "/menu/items", { method: item.id ? "PUT" : "POST", body });
+      const res = await api<{ id?: string }>(item.id ? `/menu/items/${item.id}` : "/menu/items", { method: item.id ? "PUT" : "POST", body });
+      const id = item.id ?? res.id;
+      if (pairs !== null && id) await api(`/menu/items/${id}/pairings`, { method: "PUT", body: { pairIds: pairs } });
       toast(item.id ? `${name.trim()} saved` : `${name.trim()} added`);
       onSaved();
     } catch (e) {
@@ -363,6 +372,28 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
             </div>
           )}
         </fieldset>
+
+        {canPair && (
+          <fieldset>
+            <legend className="mb-1.5 text-sm font-medium text-heading">Goes well with</legend>
+            <p className="mb-2.5 text-[13px] text-muted">Offered to guests and staff when this dish is in the order. Up to three. Without picks, we suggest what guests often order with it.</p>
+            <div className="flex flex-wrap gap-1.5">
+              {myPairs.map((id) => {
+                const it = allItems.find((x) => x.id === id);
+                return it ? <span key={id} className="inline-flex items-center gap-1 rounded-full bg-brand-soft py-1 pr-1 pl-3 text-[13px] text-heading">{it.name}<button type="button" aria-label={`Remove ${it.name}`} className="grid size-5 place-items-center rounded-full text-muted hover:bg-bg" onClick={() => setPairs(myPairs.filter((x) => x !== id))}><IconClose /></button></span> : null;
+              })}
+              {myPairs.length < 3 && (
+                <Select aria-label="Add a dish to suggest" value="" onChange={(e) => e.target.value && setPairs([...myPairs, e.target.value])} className="w-auto min-w-[200px]">
+                  <option value="">Add a dish…</option>
+                  {data.categories.map((c) => (
+                    <optgroup key={c.id} label={c.name}>{c.items.filter((i) => i.id !== item.id && !myPairs.includes(i.id)).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</optgroup>
+                  ))}
+                </Select>
+              )}
+            </div>
+            {autoPairs.length > 0 && <p className="mt-2 text-[13px] text-muted">Guests often add: {autoPairs.map((id) => allItems.find((x) => x.id === id)?.name).filter(Boolean).join(", ")}</p>}
+          </fieldset>
+        )}
 
         <Field id="item-code" label="Short code (optional)" error={err.field("code")} hint="Type it on the POS and press Enter to add this item. Letters and numbers, like PT or 101.">
           <Input id="item-code" value={code} maxLength={12} className="max-w-[160px] uppercase" onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))} />

@@ -68,6 +68,7 @@ export default function TablesPage() {
         actions={
           <>
             {data && data.tables.length > 0 && <Link href={printHref}><Button><IconPrint />Print QR codes</Button></Link>}
+            {data && data.tables.length > 0 && <Link href="/app/print-studio"><Button>Design table tents</Button></Link>}
             {manage && <Button variant="primary" disabled={full} title={full ? "Your plan's table limit is reached" : undefined} onClick={() => setAdding(true)}><IconPlus />Add tables</Button>}
           </>
         }

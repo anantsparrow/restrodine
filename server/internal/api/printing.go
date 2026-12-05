@@ -218,6 +218,14 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		e.bold(true).pair("Balance due", m(bill.Balance)).bold(false)
 	}
 	e.rule('-').align(1)
+	if u, _ := doc["payUrl"].(string); u != "" {
+		if bill.Balance > 0 {
+			e.bold(true).line("Scan to pay and rate us").bold(false)
+		} else {
+			e.bold(true).line("Scan to rate your visit").bold(false)
+		}
+		e.qr(u).feed(1)
+	}
 	if f := doc["footer"].(string); f != "" {
 		e.wrapped(f, width)
 	}
