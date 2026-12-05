@@ -720,6 +720,7 @@ type paymentIn struct {
 	Reference string `json:"reference"`
 	Points    int    `json:"points"`     // method points: how many to use
 	Terminal  string `json:"terminalId"` // the POS terminal taking it, when there are several
+	ClientRef string `json:"clientRef"`  // set by a POS that took the payment offline; a repeat is ignored
 }
 
 func (s *Server) takePayment(ctx context.Context, t *Tenant, u *User, id string, in paymentIn) (*billOut, int64, string, error) {
@@ -728,6 +729,22 @@ func (s *Server) takePayment(ctx context.Context, t *Tenant, u *User, id string,
 	}
 	if in.Method == "points" && !t.Has("loyalty") {
 		return nil, 0, "", Err(403, "feature", "Loyalty points aren't on your plan.")
+	}
+	in.ClientRef = strings.TrimSpace(in.ClientRef)
+	if len(in.ClientRef) > 64 {
+		return nil, 0, "", invalid("clientRef", "That reference is too long.")
+	}
+	if in.ClientRef != "" {
+		// Sent again after a dropped connection: the payment is already on record.
+		var branch string
+		err := s.DB.QueryRow(ctx, `SELECT branch_id FROM order_payments WHERE restaurant_id=$1 AND client_ref=$2 AND order_id::text=$3`, t.RestaurantID, in.ClientRef, id).Scan(&branch)
+		if err == nil {
+			bill, err := loadBill(ctx, s.DB, id)
+			return bill, 0, branch, err
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, 0, "", err
+		}
 	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
@@ -797,8 +814,8 @@ func (s *Server) payOrder(ctx context.Context, tx pgx.Tx, t *Tenant, u *User, id
 		return "", 0, err
 	}
 	var paymentID string
-	if err := tx.QueryRow(ctx, `INSERT INTO order_payments (restaurant_id, branch_id, order_id, session_id, kind, method, amount, tendered, reference, created_by, terminal_id) VALUES ($1,$2,$3::uuid,$4,'payment',$5,$6,$7,$8,$9,$10) RETURNING id`,
-		t.RestaurantID, branch, id, session, in.Method, amount, tendered, nullable(truncate(strings.TrimSpace(in.Reference), 80)), u.ID, terminal).Scan(&paymentID); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO order_payments (restaurant_id, branch_id, order_id, session_id, kind, method, amount, tendered, reference, created_by, terminal_id, client_ref) VALUES ($1,$2,$3::uuid,$4,'payment',$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+		t.RestaurantID, branch, id, session, in.Method, amount, tendered, nullable(truncate(strings.TrimSpace(in.Reference), 80)), u.ID, terminal, nullable(in.ClientRef)).Scan(&paymentID); err != nil {
 		return "", 0, err
 	}
 	if redeem != nil {

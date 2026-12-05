@@ -7,10 +7,12 @@ import { IconArrowLeft, IconClose, IconPlus, IconPrint, IconScooter, IconScreen,
 import { CustomerFields, type FoundCustomer, fmtPhone } from "@/components/guests";
 import { DietMark } from "@/components/menu-bits";
 import { useToast } from "@/components/toast";
-import { Badge, Button, Dialog, Field, Input, Segmented, Select, Skeleton } from "@/components/ui";
+import { Badge, Banner, Button, Dialog, Empty, Field, Input, Segmented, Select, Skeleton } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/client";
 import { type Terminal, savedTill, saveTill } from "@/lib/till";
 import { printBill, printKot } from "@/lib/print";
+import { type OfflineBilling, offlineBill } from "@/lib/bill-math";
+import { cachedPos, cachePos, discardOffline, newRef, nextLocalNo, type OfflineOrder, printOfflineReceipt, readOutbox, saveOffline, useOffline } from "@/lib/offline";
 import { money } from "@/lib/format";
 import { type Category, type Group, type MenuItem, fromPrice, groupRule } from "@/lib/menu";
 import { type Bill, BillSummary, DiscountDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
@@ -21,13 +23,13 @@ interface PosData {
   branchId: string; branches: { id: string; name: string }[]; areas: { id: string; name: string }[];
   tables: { id: string; areaId: string | null; name: string; seats: number }[]; open: OpenOrder[];
   categories: Category[]; groups: Group[]; currency: string; kitchen: boolean; registerOpen: boolean | null;
-  terminals: Terminal[];
+  terminals: Terminal[]; billing: OfflineBilling;
 }
 
 interface NewLine { key: string; itemId: string; variantId: string; options: string[]; quantity: number; note: string; name: string; detail: string; unit: number }
 
 /** What the ticket is about: a new order on a table or for takeaway, or an existing order. */
-type Target = { kind: "new"; type: "dine_in" | "takeaway" | "delivery"; tableId?: string; tableName?: string } | { kind: "order"; id: string };
+type Target = { kind: "new"; type: "dine_in" | "takeaway" | "delivery"; tableId?: string; tableName?: string } | { kind: "order"; id: string } | { kind: "offline"; ref: string };
 
 function Pos() {
   const { me } = useMe();
@@ -37,8 +39,16 @@ function Pos() {
   const [till, setTill] = useState<string | null>(null);
   useEffect(() => setTill(savedTill()), []);
   const qs = new URLSearchParams({ ...(branchId ? { branchId } : {}), ...(till ? { terminalId: till } : {}) }).toString();
-  const { data, error, reload } = useApi<PosData>(till === null ? null : `/pos${qs ? `?${qs}` : ""}`);
+  const { data: fresh, error, reload } = useApi<PosData>(till === null ? null : `/pos${qs ? `?${qs}` : ""}`);
   const toast = useToast();
+  const off = useOffline();
+  // Keep the last good start-up data so the POS can open and bill with no internet.
+  const cacheKey = `${me?.restaurant?.id ?? ""}:${branchId || "default"}`;
+  const [cached, setCached] = useState<PosData | null>(null);
+  useEffect(() => { if (fresh && me?.restaurant) cachePos(cacheKey, fresh); }, [fresh, cacheKey, me?.restaurant]);
+  useEffect(() => { if (me?.restaurant) setCached(cachedPos<PosData>(cacheKey)?.data ?? null); }, [cacheKey, me?.restaurant]);
+  const offline = !off.online || error?.code === "network";
+  const data = fresh ?? (offline ? cached : null);
   // A till removed or switched off since this device last used it: fall back to the main register and say so.
   useEffect(() => {
     if (till && error && (error.code === "terminal_gone" || error.code === "terminal_off" || error.code === "feature")) {
@@ -60,12 +70,16 @@ function Pos() {
   }, [sp]);
   const close = useCallback(() => { setTarget(null); router.replace("/app/pos"); void reload(); }, [router, reload]);
 
-  if (!data) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-96" /></div>;
+  if (!data) {
+    if (offline) return <Empty title="You're offline" action={<Button onClick={() => void reload()}>Try again</Button>}>This device hasn&apos;t opened the POS online yet, so it has no menu saved. Connect once and it will work offline after that.</Empty>;
+    return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-96" /></div>;
+  }
+  if (target?.kind === "offline") return <OfflinePanel orderRef={target.ref} data={data} restaurant={me?.restaurant?.name ?? ""} onClose={() => setTarget(null)} />;
   const feats = me?.restaurant?.plan.features ?? [];
   const canDeliver = feats.includes("delivery");
   const display = feats.includes("customer_display");
   const tills = data.terminals.filter((x) => x.isActive && x.branchId === data.branchId);
-  if (target) return <Ticket data={data} till={till ?? ""} target={target} setTarget={setTarget} onClose={close} reloadFloor={reload} canVoid={can(me, "orders.manage")} canPay={can(me, "payments.take")} canDiscount={can(me, "discounts.give")} canCash={can(me, "cash.manage")} display={display} customers={feats.includes("customers") && can(me, "customers.view")} />;
+  if (target) return <Ticket data={data} offline={offline} till={till ?? ""} target={target} setTarget={setTarget} onClose={close} reloadFloor={reload} canVoid={can(me, "orders.manage")} canPay={can(me, "payments.take")} canDiscount={can(me, "discounts.give")} canCash={can(me, "cash.manage")} display={display} customers={feats.includes("customers") && can(me, "customers.view")} />;
 
   const openByTable = new Map<string, OpenOrder[]>();
   for (const o of data.open) if (o.tableId) openByTable.set(o.tableId, [...(openByTable.get(o.tableId) ?? []), o]);
@@ -100,10 +114,12 @@ function Pos() {
             </Select>
           )}
           {display && <a href={`/display${data.branches.length > 1 ? `?branchId=${data.branchId}` : ""}`} target="_blank" rel="noreferrer"><Button title="Open on the screen that faces the guest"><IconScreen />Customer display</Button></a>}
-          {canDeliver && <Button onClick={() => setTarget({ kind: "new", type: "delivery" })}><IconScooter />New delivery</Button>}
+          {canDeliver && !offline && <Button onClick={() => setTarget({ kind: "new", type: "delivery" })}><IconScooter />New delivery</Button>}
           <Button variant="primary" onClick={() => setTarget({ kind: "new", type: "takeaway" })}><IconPlus />New takeaway</Button>
         </div>
       </div>
+
+      <OfflineBar offline={offline} outbox={off.outbox} onSync={() => void off.sync().then(() => reload())} onOpen={(ref) => setTarget({ kind: "offline", ref })} currency={data.currency} />
 
       {data.areas.length > 0 && (
         <div className="mb-4"><Segmented label="Area" value={area} onChange={setArea} options={[{ value: "all", label: "All" }, ...data.areas.map((a) => ({ value: a.id, label: a.name }))]} /></div>
@@ -125,7 +141,7 @@ function Pos() {
             const ready = orders.some((o) => o.status === "ready");
             return (
               <li key={t.id}>
-                <button type="button" onClick={() => setTarget(first ? { kind: "order", id: first.id } : { kind: "new", type: "dine_in", tableId: t.id, tableName: t.name })}
+                <button type="button" onClick={() => (first && offline ? toast("This table's order was open before the internet dropped. Change it once you're back online.", "bad") : setTarget(first ? { kind: "order", id: first.id } : { kind: "new", type: "dine_in", tableId: t.id, tableName: t.name }))}
                   className={`flex h-[112px] w-full flex-col rounded-[10px] p-3 text-left shadow-card ring-1 transition-colors ${first ? "bg-brand-soft ring-brand/40 hover:ring-brand" : "bg-bg ring-line hover:ring-line-strong"}`}>
                   <span className="flex w-full items-start justify-between gap-2">
                     <span className="text-lg font-semibold text-heading">{t.name}</span>
@@ -170,7 +186,7 @@ function Pos() {
 
 /* ---------------------------------------------------------------- the ticket screen */
 
-function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, canPay, canDiscount, canCash, display, customers }: { data: PosData; till: string; target: Target; setTarget: (t: Target) => void; onClose: () => void; reloadFloor: () => Promise<void> | void; canVoid: boolean; canPay: boolean; canDiscount: boolean; canCash: boolean; display: boolean; customers: boolean }) {
+function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, canVoid, canPay, canDiscount, canCash, display, customers }: { data: PosData; offline: boolean; till: string; target: Target; setTarget: (t: Target) => void; onClose: () => void; reloadFloor: () => Promise<void> | void; canVoid: boolean; canPay: boolean; canDiscount: boolean; canCash: boolean; display: boolean; customers: boolean }) {
   const cur = data.currency;
   const toast = useToast();
   const now = useNow();
@@ -309,8 +325,27 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
     close: onClose,
   };
 
+  // No internet: the order is kept on this device and sent when the connection is back.
+  function keepOffline() {
+    if (target.kind !== "new" || target.type === "delivery") return false;
+    const taxOf = (id: string) => data.categories.flatMap((c) => c.items).find((i) => i.id === id)?.taxGroupId ?? null;
+    const ol = lines.map((l) => ({ itemId: l.itemId, variantId: l.variantId, options: l.options, quantity: l.quantity, note: l.note, name: l.name, detail: l.detail, unit: l.unit, taxGroupId: taxOf(l.itemId) }));
+    const bill = offlineBill(data.billing, target.type, ol.map((l) => ({ gross: l.unit * l.quantity, taxGroupId: l.taxGroupId })));
+    const o: OfflineOrder = {
+      ref: newRef(), restaurantId: "", branchId: data.branchId, terminalId: till, type: target.type, tableId: target.tableId ?? "", tableName: target.tableName ?? "",
+      customerName: customer.name, customerPhone: customer.phone, note: customer.note, lines: ol, total: bill.total, payments: [], createdAt: new Date().toISOString(), localNo: nextLocalNo(),
+    };
+    saveOffline(o);
+    sentSound();
+    toast(`Saved on this device as O-${o.localNo}. It goes to the kitchen screen when you're back online.`);
+    resetLines();
+    setTarget({ kind: "offline", ref: o.ref });
+    return true;
+  }
+
   async function send() {
     if (!lines.length) return;
+    if (offline && keepOffline()) return;
     setBusy(true);
     const body = lines.map((l) => ({ itemId: l.itemId, variantId: l.variantId, options: l.options, quantity: l.quantity, note: l.note }));
     try {
@@ -323,7 +358,7 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
         sentSound();
         resetLines();
         setTarget({ kind: "order", id: r.id });
-      } else {
+      } else if (target.kind === "order") {
         await api(`/orders/${target.id}/items`, { method: "POST", body: { items: body } });
         toast(o?.status === "placed" ? "Added. Accept the order to send it to the kitchen." : "Added and sent to the kitchen");
         sentSound();
@@ -332,6 +367,8 @@ function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, 
       }
       void reloadFloor();
     } catch (e) {
+      // The connection dropped just now: keep a new order on the device instead of losing it.
+      if ((e as ApiError).status === 0 && keepOffline()) return;
       toast((e as Error).message, "bad");
     } finally {
       setBusy(false);
@@ -730,4 +767,113 @@ function VoidDialog({ item, onClose, onDone }: { item: Order["items"][number]; o
 
 export default function PosPage() {
   return <Suspense fallback={<Skeleton className="h-96" />}><Pos /></Suspense>;
+}
+
+/* ---------------------------------------------------------------- offline */
+
+function OfflineBar({ offline, outbox, onSync, onOpen, currency }: { offline: boolean; outbox: OfflineOrder[]; onSync: () => void; onOpen: (ref: string) => void; currency: string }) {
+  if (!offline && outbox.length === 0) return null;
+  const failed = outbox.filter((o) => o.error);
+  return (
+    <div className="mb-5 space-y-3">
+      {offline && <Banner tone="warn"><span className="font-medium">You&apos;re offline.</span> Keep billing: new takeaway and table orders are saved on this device and sent as soon as the internet is back. Kitchen tickets print from here meanwhile.</Banner>}
+      {outbox.length > 0 && (
+        <div className="rounded-[10px] bg-bg shadow-card ring-1 ring-line">
+          <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
+            <p className="text-sm font-medium text-heading">{outbox.length} order{outbox.length === 1 ? "" : "s"} waiting to send{failed.length ? <span className="text-bad"> · {failed.length} need attention</span> : null}</p>
+            {!offline && <Button size="sm" onClick={onSync}>Send now</Button>}
+          </div>
+          <ul className="divide-y divide-line">
+            {outbox.map((o) => (
+              <li key={o.ref} className="flex items-center gap-3 px-4 py-2 text-sm">
+                <button type="button" onClick={() => onOpen(o.ref)} className="font-medium text-heading hover:underline">O-{o.localNo}</button>
+                <span className="text-muted">{o.tableName ? `Table ${o.tableName}` : "Takeaway"} · {o.lines.reduce((s, l) => s + l.quantity, 0)} items · {money(o.total, currency)}</span>
+                <span className="ml-auto text-[13px]">{o.error ? <span className="text-bad" title={o.error}>{o.error}</span> : o.serverNumber ? <span className="text-muted">Sent as #{o.serverNumber}, finishing payment</span> : o.payments.length ? <span className="text-muted">Paid, waiting</span> : <span className="text-warn">Not paid yet</span>}</span>
+                {o.error && <Button size="sm" variant="ghost" onClick={() => { if (confirm(`Remove O-${o.localNo} from this device? It won't be sent.`)) discardOffline(o.ref); }}>Remove</Button>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function OfflinePanel({ orderRef, data, restaurant, onClose }: { orderRef: string; data: PosData; restaurant: string; onClose: () => void }) {
+  const toast = useToast();
+  const [o, setO] = useState<OfflineOrder | null>(() => readOutbox().find((x) => x.ref === orderRef) ?? null);
+  const [method, setMethod] = useState<"cash" | "card" | "upi" | "other">("cash");
+  const [tendered, setTendered] = useState("");
+  if (!o) return <Empty title="This order was sent" action={<Button onClick={onClose}>Back to tables</Button>}>It reached the server and now shows with the other orders.</Empty>;
+  const cur = data.currency;
+  const bill = offlineBill(data.billing, o.type, o.lines.map((l) => ({ gross: l.unit * l.quantity, taxGroupId: l.taxGroupId })));
+  const paid = o.payments.reduce((s, p) => s + p.amount, 0);
+  const due = Math.max(0, bill.total - paid);
+  const t = Math.round(Number(tendered || "0") * 100);
+  const change = method === "cash" && t > due ? t - due : 0;
+
+  function pay() {
+    if (method === "cash" && tendered && t < due) return toast("That's less than the amount due.", "bad");
+    const next = { ...o!, payments: [...o!.payments, { ref: newRef(), method, amount: due, tendered: method === "cash" ? t : 0 }] };
+    saveOffline(next);
+    setO(next);
+    setTendered("");
+    toast(change > 0 ? `Paid. Give ${money(change, cur, { exact: true })} change.` : "Paid");
+  }
+  const slip = () => printOfflineReceipt(o, { name: restaurant, currency: cur, header: data.billing.header, footer: data.billing.footer }, bill, (v) => money(v, cur, { exact: true }));
+  const kitchenSlip = () => {
+    const w = window.open("", "_blank", "width=380,height=600");
+    if (!w) return;
+    const esc = (x: string) => x.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
+    w.document.write(`<!doctype html><title>Kitchen</title><style>body{font:15px/1.4 ui-monospace,Menlo,monospace;width:72mm;margin:0 auto;padding:4mm 0}h1{font-size:22px;text-align:center;margin:0}p{text-align:center;margin:2px 0}li{margin:4px 0;font-weight:700}small{display:block;font-weight:400}@media print{@page{margin:0}}</style>
+      <h1>${o.tableName ? `TABLE ${esc(o.tableName)}` : "TAKEAWAY"}</h1><p>O-${o.localNo} · ${new Date(o.createdAt).toLocaleTimeString()}</p><hr><ul style="padding-left:0;list-style:none">${o.lines.map((l) => `<li>${l.quantity} x ${esc(l.name)}${l.detail ? `<small>${esc(l.detail)}</small>` : ""}${l.note ? `<small>** ${esc(l.note)}</small>` : ""}</li>`).join("")}</ul>${o.note ? `<hr><b>NOTE: ${esc(o.note)}</b>` : ""}<script>onload=()=>{print();setTimeout(()=>close(),300)}</script>`);
+    w.document.close();
+  };
+
+  return (
+    <div className="mx-auto max-w-[560px]">
+      <Button variant="ghost" onClick={onClose}><IconArrowLeft />Tables</Button>
+      <div className="mt-4 rounded-[10px] bg-bg shadow-card ring-1 ring-line">
+        <header className="border-b border-line px-5 py-4">
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="text-lg font-semibold text-heading">{o.tableName ? `Table ${o.tableName}` : "Takeaway"} · O-{o.localNo}</h1>
+            <Badge tone="warn">Saved on this device</Badge>
+          </div>
+          <p className="mt-1 text-[13px] text-muted">The kitchen screen and the bill number update when this device is back online. Print a kitchen slip now so cooking can start.</p>
+        </header>
+        <ul className="space-y-1.5 px-5 py-4 text-sm">
+          {o.lines.map((l, i) => (
+            <li key={i} className="flex gap-2"><span className="w-6 font-semibold tabular-nums">{l.quantity}×</span><span className="flex-1 text-heading">{l.name}{l.detail && <span className="block text-[12px] text-muted">{l.detail}</span>}</span><span className="tabular-nums">{money(l.unit * l.quantity, cur)}</span></li>
+          ))}
+        </ul>
+        <dl className="space-y-1 border-t border-line px-5 py-3 text-sm">
+          <div className="flex justify-between text-muted"><dt>Subtotal</dt><dd className="tabular-nums">{money(bill.subtotal, cur, { exact: true })}</dd></div>
+          {bill.service > 0 && <div className="flex justify-between text-muted"><dt>Service charge</dt><dd className="tabular-nums">{money(bill.service, cur, { exact: true })}</dd></div>}
+          {bill.taxes.map((x) => <div key={`${x.name}${x.rateBp}`} className="flex justify-between text-muted"><dt>{x.name} {x.rateBp / 100}%</dt><dd className="tabular-nums">{money(x.amount, cur, { exact: true })}</dd></div>)}
+          {bill.rounding !== 0 && <div className="flex justify-between text-muted"><dt>Rounding</dt><dd className="tabular-nums">{money(bill.rounding, cur, { exact: true })}</dd></div>}
+          <div className="flex items-baseline justify-between pt-1"><dt className="font-medium text-heading">Total</dt><dd className="text-xl font-semibold text-heading tabular-nums">{money(bill.total, cur, { exact: true })}</dd></div>
+          {o.payments.map((p) => <div key={p.ref} className="flex justify-between text-ok"><dt>Paid {p.method}</dt><dd className="tabular-nums">{money(p.amount, cur, { exact: true })}</dd></div>)}
+        </dl>
+        <footer className="space-y-3 border-t border-line px-5 py-4">
+          {due > 0 ? (
+            <>
+              <Segmented label="Paid by" value={method} onChange={setMethod} options={[{ value: "cash", label: "Cash" }, { value: "card", label: "Card" }, { value: "upi", label: "UPI" }, { value: "other", label: "Other" }]} />
+              {method === "cash" && (
+                <Field id="off-tendered" label="Cash handed over (optional)">
+                  <Input id="off-tendered" inputMode="decimal" value={tendered} onChange={(e) => setTendered(e.target.value.replace(/[^\d.]/g, ""))} placeholder={(due / 100).toFixed(2)} />
+                </Field>
+              )}
+              {change > 0 && <p className="flex justify-between rounded-md bg-ok-soft px-3 py-2 text-sm font-medium text-ok"><span>Give change</span><span className="tabular-nums">{money(change, cur, { exact: true })}</span></p>}
+              <Button variant="primary" size="lg" className="w-full" onClick={pay}>Take {money(due, cur, { exact: true })}</Button>
+            </>
+          ) : <p className="rounded-md bg-ok-soft px-3 py-2 text-center text-sm font-medium text-ok">Paid. It will close itself once it&apos;s sent.</p>}
+          <div className="flex gap-2">
+            <Button className="flex-1" onClick={kitchenSlip}><IconPrint />Kitchen slip</Button>
+            <Button className="flex-1" onClick={slip}><IconPrint />Print receipt</Button>
+            <Button className="flex-1" onClick={onClose}>Done</Button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
 }

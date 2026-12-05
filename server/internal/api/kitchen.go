@@ -397,8 +397,13 @@ func (s *Server) posBootstrap(w http.ResponseWriter, r *http.Request) error {
 		v := sid != nil
 		registerOpen = &v
 	}
+	billing, err := s.offlineBilling(ctx, t.RestaurantID)
+	if err != nil {
+		return err
+	}
 	return ok(w, map[string]any{"branchId": branch, "branches": branches, "areas": areas, "tables": tables, "open": open,
-		"categories": cats, "groups": groups, "currency": t.Currency, "kitchen": t.Has("kot"), "registerOpen": registerOpen, "terminals": terminals})
+		"categories": cats, "groups": groups, "currency": t.Currency, "kitchen": t.Has("kot"), "registerOpen": registerOpen, "terminals": terminals,
+		"billing": billing})
 }
 
 func (s *Server) posCreateOrder(w http.ResponseWriter, r *http.Request) error {
@@ -415,9 +420,25 @@ func (s *Server) posCreateOrder(w http.ResponseWriter, r *http.Request) error {
 		Items         []cartLine `json:"items"`
 		Address       string     `json:"address"`
 		Landmark      string     `json:"landmark"`
+		ClientRef     string     `json:"clientRef"` // a POS that made the order offline sends its own id
+		OfflineAt     *time.Time `json:"offlineAt"` // when it was taken on the device
 	}
 	if err := decode(r, &b); err != nil {
 		return err
+	}
+	b.ClientRef = strings.TrimSpace(b.ClientRef)
+	if len(b.ClientRef) > 64 {
+		return invalid("clientRef", "That reference is too long.")
+	}
+	if b.ClientRef != "" {
+		if out, err := s.orderByRef(ctx, t.RestaurantID, b.ClientRef); err == nil {
+			return ok(w, out)
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	if b.OfflineAt != nil && (b.OfflineAt.After(time.Now().Add(5*time.Minute)) || b.OfflineAt.Before(time.Now().Add(-7*24*time.Hour))) {
+		b.OfflineAt = nil
 	}
 	branch, err := s.branchFor(ctx, t, b.BranchID)
 	if err != nil {
@@ -491,10 +512,19 @@ func (s *Server) posCreateOrder(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if err := tx.QueryRow(ctx, `INSERT INTO orders (restaurant_id, branch_id, table_id, table_name, number, source, type, status, customer_name, customer_phone, note, subtotal, total, currency, guest_token, created_by,
-			customer_id, delivery_status, delivery_address, delivery_landmark)
-		VALUES ($1,$2,$3,$4,$5,$19,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+			customer_id, delivery_status, delivery_address, delivery_landmark, client_ref, offline_at)
+		VALUES ($1,$2,$3,$4,$5,$19,$6,$7,$8,$9,$10,$11,$11,$12,$13,$14,$15,$16,$17,$18,$20,$21) RETURNING id`,
 		t.RestaurantID, branch, tableID, tableName, number, b.Type, status, nullable(b.CustomerName), nullable(b.CustomerPhone), nullable(b.Note), subtotal, t.Currency, randomToken(18), u.ID,
-		cust, dstatus, nullable(b.Address), nullable(b.Landmark), orderSource(r)).Scan(&orderID); err != nil {
+		cust, dstatus, nullable(b.Address), nullable(b.Landmark), orderSource(r), nullable(b.ClientRef), b.OfflineAt).Scan(&orderID); err != nil {
+		if isUnique(err) && b.ClientRef != "" {
+			// Two copies raced: the other one won.
+			tx.Rollback(ctx)
+			out, err := s.orderByRef(ctx, t.RestaurantID, b.ClientRef)
+			if err != nil {
+				return err
+			}
+			return ok(w, out)
+		}
 		return err
 	}
 	if err := insertLines(ctx, tx, orderID, lines); err != nil {
@@ -817,4 +847,55 @@ func (s *Server) getKot(w http.ResponseWriter, r *http.Request) error {
 		return notFound("That ticket")
 	}
 	return ok(w, map[string]any{"kot": kots[0], "restaurant": t.Name})
+}
+
+// orderByRef finds an order a POS already sent with its own reference.
+func (s *Server) orderByRef(ctx context.Context, restaurantID, ref string) (map[string]any, error) {
+	var id string
+	var number int
+	if err := s.DB.QueryRow(ctx, `SELECT id, number FROM orders WHERE restaurant_id=$1 AND client_ref=$2`, restaurantID, ref).Scan(&id, &number); err != nil {
+		return nil, err
+	}
+	var kot *string
+	_ = s.DB.QueryRow(ctx, `SELECT id::text FROM kots WHERE order_id=$1 ORDER BY created_at LIMIT 1`, id).Scan(&kot)
+	return map[string]any{"id": id, "number": number, "kotId": kot, "repeat": true}, nil
+}
+
+// offlineBilling is what the POS needs to work out a bill itself while offline, with the same arithmetic as
+// computeBill: the settings and every tax group's rates.
+func (s *Server) offlineBilling(ctx context.Context, restaurantID string) (map[string]any, error) {
+	bs, err := loadBillingSettings(ctx, s.DB, restaurantID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.DB.Query(ctx, `SELECT g.id, g.is_default, tc.name, tc.rate_bp FROM tax_groups g LEFT JOIN tax_components tc ON tc.group_id=g.id
+		WHERE g.restaurant_id=$1 ORDER BY g.id, tc.sort`, restaurantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := map[string][]taxRate{}
+	var def *string
+	for rows.Next() {
+		var id string
+		var isDefault bool
+		var name *string
+		var rate *int
+		if err := rows.Scan(&id, &isDefault, &name, &rate); err != nil {
+			return nil, err
+		}
+		if _, ok := groups[id]; !ok {
+			groups[id] = []taxRate{}
+		}
+		if name != nil && rate != nil {
+			groups[id] = append(groups[id], taxRate{Name: *name, RateBp: *rate})
+		}
+		if isDefault {
+			d := id
+			def = &d
+		}
+	}
+	return map[string]any{"pricesIncludeTax": bs.PricesIncludeTax, "serviceChargeBp": bs.ServiceChargeBp, "serviceChargeTypes": bs.ServiceChargeTypes,
+		"serviceChargeTaxable": bs.ServiceChargeTaxable, "roundTotal": bs.RoundTotal, "taxGroups": groups, "defaultTaxGroup": def,
+		"header": bs.BillHeader, "footer": bs.BillFooter}, rows.Err()
 }
