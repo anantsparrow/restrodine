@@ -23,7 +23,9 @@ const per: Record<Cycle, string> = { monthly: "a month", yearly: "a year" };
  * Plan columns. Each plan after the first lists only what it adds ("Everything in Growth, plus"),
  * so the difference between plans is what the eye lands on.
  */
-export function PlanCards({ plans, features, limits, cycle, action, currentPlanId, showTrial = true }: {
+export function PlanCards({ plans, features, limits, cycle, action, currentPlanId, showTrial = true, taxRateBp }: {
+  /** GST in basis points for this restaurant; unknown (public pricing) shows the India note for INR. */
+  taxRateBp?: number;
   plans: Plan[];
   features: Feature[];
   limits: LimitDef[];
@@ -60,7 +62,7 @@ export function PlanCards({ plans, features, limits, cycle, action, currentPlanI
                     {price > 0 && <span className="text-[13px] text-muted">{per[cycle]}</span>}
                   </p>
                   {monthlyEquivalent != null && <p className="num mt-1.5 text-[13px] text-muted">{money(Math.round(monthlyEquivalent), p.currency)} a month, billed yearly</p>}
-                  {p.currency === "INR" && price > 0 && <p className="mt-1.5 text-[13px] text-faint">Plus GST</p>}
+                  {price > 0 && (taxRateBp == null ? p.currency === "INR" : taxRateBp > 0) && <p className="mt-1.5 text-[13px] text-faint">Plus {taxRateBp ? `${taxRateBp / 100}% ` : ""}GST</p>}
                 </>
               )}
             </div>

@@ -332,9 +332,22 @@ func (s *Server) adminRecordPayment(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	u := userOf(r)
+	// The plan price gets GST on top; an amount the admin typed is what arrived, GST included.
+	var tax planTax
+	if b.Amount != nil {
+		tax, err = s.taxFromTotal(ctx, id, *amount)
+	} else {
+		tax, err = s.taxOn(ctx, id, *amount)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notFound("That restaurant")
+	}
+	if err != nil {
+		return err
+	}
+	note := truncate(strings.TrimSpace(b.Note), 300)
 	var paymentID string
-	err = s.DB.QueryRow(ctx, `INSERT INTO payments (restaurant_id, plan_id, cycle, amount, currency, gateway, status, created_by, note) VALUES ($1,$2,$3,$4,$5,'manual','pending',$6,$7) RETURNING id`,
-		id, p.ID, b.Cycle, *amount, p.Currency, u.ID, truncate(strings.TrimSpace(b.Note), 300)).Scan(&paymentID)
+	err = s.DB.QueryRow(ctx, insertPaymentSQL, paymentArgs(id, p.ID, b.Cycle, p.Currency, "manual", u.ID, &note, tax)...).Scan(&paymentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return notFound("That restaurant")
 	}

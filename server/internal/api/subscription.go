@@ -60,6 +60,7 @@ func (s *Server) getBilling(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, map[string]any{
 		"restaurant": t.public(), "currentPlan": current, "plans": plans, "usage": usage, "payments": payments,
 		"gateways": s.gateways(), "features": catalog.Features, "limits": catalog.Limits, "graceDays": st.GraceDays,
+		"taxRateBp": s.gstRateBP(t.Country),
 	})
 }
 
@@ -130,8 +131,7 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) error {
 	// Free plans switch over right away.
 	if *price == 0 {
 		var id string
-		if err := s.DB.QueryRow(ctx, `INSERT INTO payments (restaurant_id, plan_id, cycle, amount, currency, gateway, status, created_by) VALUES ($1,$2,$3,0,$4,'manual','pending',$5) RETURNING id`,
-			t.RestaurantID, p.ID, b.Cycle, p.Currency, u.ID).Scan(&id); err != nil {
+		if err := s.DB.QueryRow(ctx, insertPaymentSQL, paymentArgs(t.RestaurantID, p.ID, b.Cycle, p.Currency, "manual", u.ID, nil, planTax{})...).Scan(&id); err != nil {
 			return err
 		}
 		if err := s.settle(ctx, id, "free"); err != nil {
@@ -165,13 +165,16 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) error {
 			return invalid("gateway", "PayU takes payments in rupees only.")
 		}
 	}
+	tax, err := s.taxOn(ctx, t.RestaurantID, *price)
+	if err != nil {
+		return err
+	}
 	var paymentID string
-	if err := s.DB.QueryRow(ctx, `INSERT INTO payments (restaurant_id, plan_id, cycle, amount, currency, gateway, status, created_by) VALUES ($1,$2,$3,$4,$5,$6,'pending',$7) RETURNING id`,
-		t.RestaurantID, p.ID, b.Cycle, *price, p.Currency, gw, u.ID).Scan(&paymentID); err != nil {
+	if err := s.DB.QueryRow(ctx, insertPaymentSQL, paymentArgs(t.RestaurantID, p.ID, b.Cycle, p.Currency, gw, u.ID, nil, tax)...).Scan(&paymentID); err != nil {
 		return err
 	}
 	req := billing.Request{
-		PaymentID: paymentID, Amount: *price, Currency: p.Currency, Email: u.Email,
+		PaymentID: paymentID, Amount: tax.Total(), Currency: p.Currency, Email: u.Email,
 		Description: "Restrodine " + p.Name + " (" + b.Cycle + ") for " + t.Name,
 		SuccessURL:  s.Cfg.WebURL + "/app/billing?payment=" + paymentID,
 		CancelURL:   s.Cfg.WebURL + "/app/billing?canceled=1",
@@ -188,7 +191,7 @@ func (s *Server) checkout(w http.ResponseWriter, r *http.Request) error {
 		if name == "" {
 			name = t.Name
 		}
-		form := s.PayU.Form(txn, *price, truncate("Restrodine "+p.Name+" "+b.Cycle, 100), truncate(name, 60), u.Email, phone, s.Cfg.WebURL+"/api/billing/payu/return", paymentID)
+		form := s.PayU.Form(txn, tax.Total(), truncate("Restrodine "+p.Name+" "+b.Cycle, 100), truncate(name, 60), u.Email, phone, s.Cfg.WebURL+"/api/billing/payu/return", paymentID)
 		co = &billing.Checkout{Gateway: "payu", PayU: &form, Ref: txn}
 	case "simulator":
 		co = &billing.Checkout{Gateway: "simulator", URL: s.Cfg.WebURL + "/app/billing/simulator/" + paymentID, Ref: "sim_" + paymentID}
@@ -439,11 +442,21 @@ type paymentRow struct {
 	Note           *string    `json:"note"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	PaidAt         *time.Time `json:"paidAt"`
+	Subtotal       int64      `json:"subtotal"`
+	Tax            int64      `json:"tax"`
+	TaxRateBP      int        `json:"taxRateBp"`
+	CGST           int64      `json:"cgst"`
+	SGST           int64      `json:"sgst"`
+	IGST           int64      `json:"igst"`
+	PlaceOfSupply  *string    `json:"placeOfSupply"`
+	BuyerGSTIN     *string    `json:"buyerGstin"`
+	BuyerLegalName *string    `json:"buyerLegalName"`
 }
 
 func (s *Server) listPayments(ctx context.Context, where string, args ...any) ([]paymentRow, error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT p.id, p.restaurant_id, re.name, pl.name, p.cycle, p.amount, p.currency, p.gateway, p.status, p.invoice_no, p.period_start, p.period_end, p.note, p.created_at, p.paid_at
+		SELECT p.id, p.restaurant_id, re.name, pl.name, p.cycle, p.amount, p.currency, p.gateway, p.status, p.invoice_no, p.period_start, p.period_end, p.note, p.created_at, p.paid_at,
+		       p.subtotal, p.tax, p.tax_rate_bp, p.cgst, p.sgst, p.igst, p.place_of_supply, p.buyer_gstin, p.buyer_legal_name
 		FROM payments p JOIN restaurants re ON re.id=p.restaurant_id JOIN plans pl ON pl.id=p.plan_id `+where+` ORDER BY p.created_at DESC LIMIT 200`, args...)
 	if err != nil {
 		return nil, err
@@ -452,7 +465,8 @@ func (s *Server) listPayments(ctx context.Context, where string, args ...any) ([
 	out := []paymentRow{}
 	for rows.Next() {
 		var p paymentRow
-		if err := rows.Scan(&p.ID, &p.RestaurantID, &p.RestaurantName, &p.Plan, &p.Cycle, &p.Amount, &p.Currency, &p.Gateway, &p.Status, &p.InvoiceNo, &p.PeriodStart, &p.PeriodEnd, &p.Note, &p.CreatedAt, &p.PaidAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.RestaurantID, &p.RestaurantName, &p.Plan, &p.Cycle, &p.Amount, &p.Currency, &p.Gateway, &p.Status, &p.InvoiceNo, &p.PeriodStart, &p.PeriodEnd, &p.Note, &p.CreatedAt, &p.PaidAt,
+			&p.Subtotal, &p.Tax, &p.TaxRateBP, &p.CGST, &p.SGST, &p.IGST, &p.PlaceOfSupply, &p.BuyerGSTIN, &p.BuyerLegalName); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -473,5 +487,20 @@ func (s *Server) invoice(w http.ResponseWriter, r *http.Request) error {
 	var email, address, taxID *string
 	_ = s.DB.QueryRow(ctx, `SELECT email, address, tax_id FROM restaurants WHERE id=$1`, t.RestaurantID).Scan(&email, &address, &taxID)
 	st, _ := s.loadSettings(ctx)
-	return ok(w, map[string]any{"payment": list[0], "billTo": map[string]any{"name": t.Name, "email": email, "address": address, "taxId": taxID}, "seller": map[string]any{"name": st.PlatformName, "email": st.SupportEmail}})
+	pay := list[0]
+	seller := map[string]any{"name": st.PlatformName, "email": st.SupportEmail, "legalName": s.Cfg.SellerLegalName, "gstin": s.Cfg.SellerGSTIN, "address": s.Cfg.SellerAddress, "stateCode": s.Cfg.SellerStateCode, "state": gstStates[s.Cfg.SellerStateCode], "sac": s.Cfg.InvoiceSAC}
+	if s.Cfg.SellerEmail != "" {
+		seller["email"] = s.Cfg.SellerEmail
+	}
+	pos := ""
+	if pay.PlaceOfSupply != nil {
+		pos = gstStates[*pay.PlaceOfSupply] + " (" + *pay.PlaceOfSupply + ")"
+	}
+	// The buyer's GSTIN and legal name are as they were when paid.
+	gstin := pay.BuyerGSTIN
+	if gstin == nil {
+		gstin = taxID
+	}
+	return ok(w, map[string]any{"payment": pay, "placeOfSupply": pos,
+		"billTo": map[string]any{"name": t.Name, "legalName": pay.BuyerLegalName, "email": email, "address": address, "taxId": gstin}, "seller": seller})
 }

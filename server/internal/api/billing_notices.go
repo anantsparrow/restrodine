@@ -51,7 +51,14 @@ func (s *Server) billingNotices(ctx context.Context) {
 		day := func(t time.Time) string { return t.In(loc).Format("2 Jan 2006") }
 		amount := ""
 		if r.price > 0 {
-			amount = " (" + formatMoney(r.price, r.currency) + ")"
+			due := r.price
+			if t, err := s.taxOn(ctx, r.id, r.price); err == nil {
+				due = t.Total()
+			}
+			amount = " (" + formatMoney(due, r.currency) + ")"
+			if due != r.price {
+				amount = " (" + formatMoney(due, r.currency) + " with GST)"
+			}
 		}
 		var kind, subject, body string
 		var ref time.Time
@@ -132,8 +139,14 @@ func (s *Server) receiptMail(ctx context.Context, paymentID string) {
 	if err != nil {
 		loc = time.UTC
 	}
-	body := fmt.Sprintf("We received %s for the %s plan (%s) for %s. It's paid until %s.\n\nInvoice %s: %s/app/billing/invoices/%s\n",
-		formatMoney(amount, currency), plan, cycle, name, end.In(loc).Format("2 Jan 2006"), invoice, s.Cfg.WebURL, paymentID)
+	gst := ""
+	var tax int64
+	_ = s.DB.QueryRow(ctx, `SELECT tax FROM payments WHERE id::text=$1`, paymentID).Scan(&tax)
+	if tax > 0 {
+		gst = " including " + formatMoney(tax, currency) + " GST"
+	}
+	body := fmt.Sprintf("We received %s%s for the %s plan (%s) for %s. It's paid until %s.\n\nInvoice %s: %s/app/billing/invoices/%s\n",
+		formatMoney(amount, currency), gst, plan, cycle, name, end.In(loc).Format("2 Jan 2006"), invoice, s.Cfg.WebURL, paymentID)
 	s.mailBilling(ownerEmail, restEmail, owner, "Payment received: invoice "+invoice, body)
 }
 

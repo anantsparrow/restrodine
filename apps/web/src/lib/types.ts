@@ -67,4 +67,13 @@ export interface Payment {
   note: string | null;
   createdAt: string;
   paidAt: string | null;
+  subtotal: number;
+  tax: number;
+  taxRateBp: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  placeOfSupply: string | null;
+  buyerGstin: string | null;
+  buyerLegalName: string | null;
 }

@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -46,6 +47,15 @@ type Config struct {
 	PayUPaymentURL string
 	PayUVerifyURL  string
 	PayUSimulator  bool
+
+	// GST on plan payments from restaurants in India, and the seller shown on the tax invoice.
+	GSTPercent      float64
+	SellerLegalName string
+	SellerGSTIN     string
+	SellerStateCode string
+	SellerAddress   string
+	SellerEmail     string
+	InvoiceSAC      string
 }
 
 func (c *Config) Production() bool { return c.Env == "production" }
@@ -78,6 +88,13 @@ func Load() *Config {
 		PayUPaymentURL:        get("PAYU_PAYMENT_URL", "https://test.payu.in/_payment"),
 		PayUVerifyURL:         get("PAYU_VERIFY_URL", "https://test.payu.in/merchant/postservice.php?form=2"),
 		PayUSimulator:         get("PAYU_SIMULATOR", "false") == "true",
+		GSTPercent:            getFloat("GST_PERCENT", 18),
+		SellerLegalName:       get("SELLER_LEGAL_NAME", ""),
+		SellerGSTIN:           get("SELLER_GSTIN", ""),
+		SellerStateCode:       get("SELLER_STATE_CODE", ""),
+		SellerAddress:         get("SELLER_ADDRESS", ""),
+		SellerEmail:           get("SELLER_EMAIL", ""),
+		InvoiceSAC:            get("INVOICE_SAC_CODE", "998315"),
 	}
 }
 
@@ -140,6 +157,11 @@ func (c *Config) MissingForProduction() []string {
 	if strings.HasPrefix(c.WebURL, "http://") {
 		m = append(m, "WEB_URL (https)")
 	}
+	for k, v := range map[string]string{"SELLER_LEGAL_NAME": c.SellerLegalName, "SELLER_GSTIN": c.SellerGSTIN, "SELLER_STATE_CODE": c.SellerStateCode, "SELLER_ADDRESS": c.SellerAddress} {
+		if v == "" {
+			m = append(m, k+" (for GST invoices)")
+		}
+	}
 	if c.PayUSimulator {
 		m = append(m, "PAYU_SIMULATOR=false (the fake PayU is for local development only)")
 	}
@@ -147,4 +169,11 @@ func (c *Config) MissingForProduction() []string {
 		m = append(m, "PAYU_PAYMENT_URL and PAYU_VERIFY_URL (live PayU, not test.payu.in)")
 	}
 	return m
+}
+
+func getFloat(k string, def float64) float64 {
+	if v, err := strconv.ParseFloat(get(k, ""), 64); err == nil && v >= 0 {
+		return v
+	}
+	return def
 }

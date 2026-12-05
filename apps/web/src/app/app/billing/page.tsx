@@ -21,6 +21,7 @@ interface BillingData {
   features: Feature[];
   limits: LimitDef[];
   graceDays: number;
+  taxRateBp: number;
 }
 
 function BillingInner() {
@@ -119,6 +120,7 @@ function BillingInner() {
         cycle={cycle}
         currentPlanId={r.status === "trialing" ? undefined : data.currentPlan.id}
         showTrial={false}
+        taxRateBp={data.taxRateBp}
         action={(p) => {
           const price = priceOf(p, cycle);
           const isCurrent = p.id === data.currentPlan.id && r.status !== "trialing";
@@ -159,6 +161,7 @@ function BillingInner() {
           plan={buying}
           cycle={cycle}
           gateways={data.gateways}
+          taxRateBp={data.taxRateBp}
           switching={buying.id !== data.currentPlan.id && r.status === "active"}
           onClose={() => setBuying(null)}
           onPaid={(paymentId) => { setBuying(null); setConfirming(paymentId); }}
@@ -168,8 +171,11 @@ function BillingInner() {
   );
 }
 
-function CheckoutDialog({ plan, cycle, gateways, switching, onClose, onPaid }: { plan: Plan; cycle: Cycle; gateways: { id: string; label: string }[]; switching: boolean; onClose: () => void; onPaid: (paymentId: string) => void }) {
-  const price = priceOf(plan, cycle) ?? 0;
+function CheckoutDialog({ plan, cycle, gateways, taxRateBp, switching, onClose, onPaid }: { plan: Plan; cycle: Cycle; gateways: { id: string; label: string }[]; taxRateBp: number; switching: boolean; onClose: () => void; onPaid: (paymentId: string) => void }) {
+  const base = priceOf(plan, cycle) ?? 0;
+  // Same rounding as the server: GST on the plan price, to the paisa.
+  const gst = Math.round((base * taxRateBp) / 10000);
+  const price = base + gst;
   const [gateway, setGateway] = useState(gateways[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -216,11 +222,17 @@ function CheckoutDialog({ plan, cycle, gateways, switching, onClose, onPaid }: {
   }
 
   return (
-    <Dialog open onClose={onClose} title={`${plan.name} · ${CYCLE_LABEL[cycle]}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={price > 0 && !gateway} onClick={pay}>{price === 0 ? "Switch plan" : `Pay ${money(price, plan.currency)}`}</Button></>}>
+    <Dialog open onClose={onClose} title={`${plan.name} · ${CYCLE_LABEL[cycle]}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={price > 0 && !gateway} onClick={pay}>{price === 0 ? "Switch plan" : `Pay ${money(price, plan.currency, { exact: true })}`}</Button></>}>
       <div className="space-y-4">
         {error && <Banner tone="bad">{error}</Banner>}
+        {gst > 0 && (
+          <dl className="space-y-1.5 text-sm">
+            <div className="flex justify-between"><dt className="text-muted">{plan.name} plan</dt><dd className="num text-ink">{money(base, plan.currency, { exact: true })}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">GST {taxRateBp / 100}%</dt><dd className="num text-ink">{money(gst, plan.currency, { exact: true })}</dd></div>
+          </dl>
+        )}
         <div className="flex items-baseline justify-between border-b border-line pb-4">
-          <span className="text-sm text-muted">Total{plan.currency === "INR" && price > 0 ? " (GST extra on the invoice)" : ""}</span>
+          <span className="text-sm text-muted">Total</span>
           <span className="num text-xl font-semibold text-heading">{price === 0 ? "Free" : money(price, plan.currency, { exact: true })}</span>
         </div>
         {switching && <p className="text-[13px] text-muted">Switching plans starts a new {cycle === "yearly" ? "year" : "month"} today. Time left on your current plan isn&apos;t carried over.</p>}
