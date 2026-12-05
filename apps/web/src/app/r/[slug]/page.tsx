@@ -201,6 +201,10 @@ function CartSheet({ data, slug, table, bq, cart, accent, ink, onClose, onPlaced
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<{ field?: string; message: string } | null>(null);
   const [quote, setQuote] = useState<Quote | null>(null);
+  // A coupon code: typed in the box, then applied once the guest taps Apply.
+  const [couponOpen, setCouponOpen] = useState(false);
+  const [couponDraft, setCouponDraft] = useState("");
+  const [coupon, setCoupon] = useState("");
   const items = cart.lines.map((l) => ({ itemId: l.itemId, variantId: l.variantId, options: l.options, quantity: l.quantity, note: l.note }));
   const sig = JSON.stringify(items);
 
@@ -209,10 +213,11 @@ function CartSheet({ data, slug, table, bq, cart, accent, ink, onClose, onPlaced
     if (!cart.count) return setQuote(null);
     let live = true;
     const t = setTimeout(() => {
-      api<Quote>(`/public/r/${slug}/quote${bq}`, { method: "POST", body: { table, items: JSON.parse(sig), delivery } }).then((q) => live && setQuote(q), () => live && setQuote(null));
+      api<Quote>(`/public/r/${slug}/quote${bq}`, { method: "POST", body: { table, items: JSON.parse(sig), delivery, coupon } }).then((q) => live && setQuote(q), () => live && setQuote(null));
     }, 250);
     return () => { live = false; clearTimeout(t); };
-  }, [sig, slug, table, bq, cart.count, delivery]);
+  }, [sig, slug, table, bq, cart.count, delivery, coupon]);
+  const couponOk = !!coupon && !!quote?.coupon?.ok;
   const short = delivery && o.delivery && cart.total < o.delivery.minOrder ? o.delivery.minOrder - cart.total : 0;
   const total = quote?.total ?? cart.total;
 
@@ -232,7 +237,7 @@ function CartSheet({ data, slug, table, bq, cart, accent, ink, onClose, onPlaced
       if (delivery && address) { localStorage.setItem("rd_guest_address", address); localStorage.setItem("rd_guest_landmark", landmark); }
       const res = await api<{ token: string; number: number; payment?: GuestCheckout }>(`/public/r/${slug}/orders${bq}`, {
         method: "POST",
-        body: { table, name, phone, note, payOnline, items, delivery, address, landmark },
+        body: { table, name, phone, note, payOnline, items, delivery, address, landmark, coupon: couponOk ? coupon : "" },
       });
       if (res.payment) {
         rememberOrder(slug, res.token, res.number);
@@ -322,9 +327,27 @@ function CartSheet({ data, slug, table, bq, cart, accent, ink, onClose, onPlaced
             ))}
           </div>
         )}
+        {data.coupons && (
+          <div className="pt-1">
+            {!couponOpen && !coupon ? (
+              <button type="button" className="text-[13px] font-medium underline underline-offset-2" style={{ color: accent }} onClick={() => setCouponOpen(true)}>Have a coupon code?</button>
+            ) : (
+              <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setCoupon(couponDraft.trim().toUpperCase()); }}>
+                <input aria-label="Coupon code" value={couponDraft} onChange={(e) => setCouponDraft(e.target.value.toUpperCase())} maxLength={20} autoCapitalize="characters" autoFocus
+                  className="h-11 min-w-0 flex-1 rounded-xl bg-bg px-3 font-mono text-sm tracking-wide text-heading uppercase ring-1 ring-line outline-none focus:ring-2 focus:ring-[color:var(--accent)]" />
+                {coupon && couponDraft.trim().toUpperCase() === coupon
+                  ? <button type="button" className="h-11 rounded-xl px-4 text-sm font-medium text-muted ring-1 ring-line" onClick={() => { setCoupon(""); setCouponDraft(""); setCouponOpen(false); }}>Remove</button>
+                  : <button type="submit" className="h-11 rounded-xl px-4 text-sm font-semibold ring-1 ring-line" style={{ color: accent }} disabled={!couponDraft.trim()}>Apply</button>}
+              </form>
+            )}
+            {coupon && quote?.coupon && <p role="status" className={`mt-1.5 text-[13px] ${quote.coupon.ok ? "text-ok" : "text-bad"}`}>{quote.coupon.ok ? `${quote.coupon.code} applied: you save ${money(quote.coupon.discount ?? 0, cur, { exact: true })}.` : quote.coupon.message}</p>}
+          </div>
+        )}
         <dl className="space-y-1 pt-1 text-[13px] text-muted">
+          {quote && (quote.taxes.length > 0 || quote.serviceCharge > 0 || quote.deliveryFee > 0 || quote.discount > 0 || quote.packaging > 0) && <div className="flex justify-between"><dt>Items</dt><dd className="tabular-nums">{money(quote.subtotal, cur, { exact: true })}</dd></div>}
+          {quote && quote.discount > 0 && <div className="flex justify-between"><dt>Coupon {quote.coupon?.code}</dt><dd className="tabular-nums">−{money(quote.discount, cur, { exact: true })}</dd></div>}
+          {quote && quote.packaging > 0 && <div className="flex justify-between"><dt>Packaging</dt><dd className="tabular-nums">{money(quote.packaging, cur, { exact: true })}</dd></div>}
           {quote && quote.deliveryFee > 0 && <div className="flex justify-between"><dt>Delivery</dt><dd className="tabular-nums">{money(quote.deliveryFee, cur, { exact: true })}</dd></div>}
-          {quote && (quote.taxes.length > 0 || quote.serviceCharge > 0 || quote.deliveryFee > 0) && <div className="flex justify-between"><dt>Items</dt><dd className="tabular-nums">{money(quote.subtotal, cur, { exact: true })}</dd></div>}
           {quote && quote.serviceCharge > 0 && <div className="flex justify-between"><dt>Service charge {quote.serviceBp / 100}%</dt><dd className="tabular-nums">{money(quote.serviceCharge, cur, { exact: true })}</dd></div>}
           {quote?.taxes.map((t) => <div key={t.name + t.rateBp} className="flex justify-between"><dt>{t.name} {t.rateBp / 100}%{quote.taxInclusive ? " (included)" : ""}</dt><dd className="tabular-nums">{money(t.amount, cur, { exact: true })}</dd></div>)}
           {quote && quote.rounding !== 0 && <div className="flex justify-between"><dt>Rounding</dt><dd className="tabular-nums">{quote.rounding < 0 ? "−" : ""}{money(Math.abs(quote.rounding), cur, { exact: true })}</dd></div>}
@@ -335,7 +358,7 @@ function CartSheet({ data, slug, table, bq, cart, accent, ink, onClose, onPlaced
   );
 }
 
-interface Quote { subtotal: number; deliveryFee: number; serviceCharge: number; serviceBp: number; taxes: { name: string; rateBp: number; amount: number }[]; taxTotal: number; taxInclusive: boolean; rounding: number; total: number }
+interface Quote { subtotal: number; discount: number; packaging: number; coupon: null | { ok: boolean; code?: string; discount?: number; message?: string }; deliveryFee: number; serviceCharge: number; serviceBp: number; taxes: { name: string; rateBp: number; amount: number }[]; taxTotal: number; taxInclusive: boolean; rounding: number; total: number }
 
 function GuestInput({ label, value, onChange, type = "text", autoComplete, invalid, accent, max = 60 }: { label: string; value: string; onChange: (v: string) => void; type?: string; autoComplete?: string; invalid?: boolean; accent: string; max?: number }) {
   return (

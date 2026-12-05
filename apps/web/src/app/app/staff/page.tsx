@@ -6,7 +6,7 @@ import { Badge, Banner, Button, Card, Dialog, Field, Input, Menu, PageHeader, Se
 import { api, useApi, useFormError } from "@/lib/client";
 import { ago, date } from "@/lib/format";
 
-interface Member { userId: string; name: string; email: string; roleId: string; role: string; isOwner: boolean; branchIds: string[] | null; disabled: boolean; joinedAt: string; lastLoginAt: string | null; isYou: boolean }
+interface Member { userId: string; name: string; email: string; roleId: string; role: string; isOwner: boolean; branchIds: string[] | null; disabled: boolean; joinedAt: string; lastLoginAt: string | null; isYou: boolean; hasPin?: boolean }
 interface Invite { id: string; name: string; email: string; role: string; expiresAt: string; expired: boolean }
 interface StaffData { members: Member[]; invites: Invite[]; limit: number | null; mailLive: boolean }
 interface Role { id: string; name: string; isOwner: boolean }
@@ -36,6 +36,16 @@ export default function StaffPage() {
       toast((e as Error).message, "bad");
     }
   }
+  async function clearPin(m: Member) {
+    try {
+      await api(`/staff-pins/${m.userId}`, { method: "DELETE" });
+      toast(`${m.name}'s PIN cleared. They set a new one under Your account.`);
+      void reload();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    }
+  }
+
   async function revoke(i: Invite) {
     try {
       await api(`/staff/invites/${i.id}`, { method: "DELETE" });
@@ -58,9 +68,9 @@ export default function StaffPage() {
       <Card flush>
         <div className="overflow-x-auto">
           <table className="data-table in-card">
-            <thead><tr><th>Name</th><th>Role</th><th>Branches</th><th>Last signed in</th><th className="w-10" /></tr></thead>
+            <thead><tr><th>Name</th><th>Role</th><th>Branches</th><th>Till PIN</th><th>Last signed in</th><th className="w-10" /></tr></thead>
             <tbody>
-              {loading && !data ? <SkeletonRows cols={5} rows={3} /> : data?.members.map((m) => (
+              {loading && !data ? <SkeletonRows cols={6} rows={3} /> : data?.members.map((m) => (
                 <tr key={m.userId}>
                   <td>
                     <div className="font-medium text-heading">{m.name}{m.isYou && <span className="ml-1.5 font-normal text-muted">(you)</span>}</div>
@@ -68,10 +78,11 @@ export default function StaffPage() {
                   </td>
                   <td><span className="flex items-center gap-2">{m.role}{m.disabled && <Badge tone="bad">Disabled</Badge>}</span></td>
                   <td className="text-muted">{branchName(m.branchIds)}</td>
+                  <td className="text-muted">{m.isOwner ? "Password only" : m.hasPin ? "Set" : "Not set"}</td>
                   <td className="text-muted">{ago(m.lastLoginAt)}</td>
                   <td className="r">
                     {!m.isOwner && !m.isYou && (
-                      <Menu items={[{ label: "Edit access", onSelect: () => setEditing(m) }, { label: "Remove", danger: true, onSelect: () => void remove(m) }]} />
+                      <Menu items={[{ label: "Edit access", onSelect: () => setEditing(m) }, ...(m.hasPin ? [{ label: "Clear PIN", onSelect: () => void clearPin(m) }] : []), { label: "Remove", danger: true, onSelect: () => void remove(m) }]} />
                     )}
                   </td>
                 </tr>
@@ -80,6 +91,8 @@ export default function StaffPage() {
           </table>
         </div>
       </Card>
+
+      <Tills />
 
       {data && data.invites.length > 0 && (
         <Card title="Pending invites" description="Links work for 7 days. Sending again makes a new link and stops the old one." flush className="mt-6">
@@ -214,5 +227,62 @@ function EditDialog({ member, roles, branches, onClose, onDone }: { member: Memb
         </div>
       </div>
     </Dialog>
+  );
+}
+
+/** Shared tills: tablets at the counter where staff switch in with a PIN. */
+function Tills() {
+  const { data, reload } = useApi<{ tills: { id: string; name: string }[]; thisDevice: string }>("/till-devices");
+  const [name, setName] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  async function add() {
+    setBusy(true);
+    try {
+      await api("/till-devices", { method: "POST", body: { name } });
+      toast("This device is now a shared till");
+      setAdding(false);
+      setName("");
+      void reload();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove(id: string) {
+    try {
+      await api(`/till-devices/${id}`, { method: "DELETE" });
+      toast("Till removed. Staff on it now sign in with email.");
+      void reload();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    }
+  }
+  const tills = data?.tills ?? [];
+  return (
+    <Card title="Shared tills" className="mt-6" description="A tablet at the counter that several people use. Staff tap their name and enter their PIN, and lock it when they step away. Every order still shows who took it."
+      actions={!data?.thisDevice && !adding && <Button onClick={() => setAdding(true)}>Make this device a shared till</Button>}>
+      {adding && (
+        <form className="mb-4 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+          <Field id="till-name" label="Name for this device"><Input id="till-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Counter tablet" maxLength={40} className="w-64" /></Field>
+          <Button type="submit" variant="primary" busy={busy} disabled={!name.trim()}>Set up</Button>
+          <Button type="button" onClick={() => setAdding(false)}>Cancel</Button>
+        </form>
+      )}
+      {tills.length === 0 ? (
+        <p className="text-sm text-muted">No shared tills yet. Open this page on the counter tablet and set it up there.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {tills.map((t) => (
+            <li key={t.id} className="flex items-center justify-between gap-3 py-2.5">
+              <span className="text-sm text-heading">{t.name}{data?.thisDevice === t.id && <span className="ml-2 text-[13px] text-muted">This device · <a href="/till" className="text-brand hover:underline">Open the PIN screen</a></span>}</span>
+              <Button size="sm" variant="ghost" onClick={() => void remove(t.id)}>Remove</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }

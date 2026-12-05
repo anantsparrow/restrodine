@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useMe, can } from "@/components/app-shell";
 import { IconClose, IconPlus } from "@/components/icons";
-import { DietMark, ImagePicker, PriceInput } from "@/components/menu-bits";
+import { DietMark, ImagePicker, JainTag, PriceInput } from "@/components/menu-bits";
 import { useToast } from "@/components/toast";
 import { Badge, Banner, Button, Card, Dialog, Drawer, Empty, Field, Input, Menu, PageHeader, Segmented, Select, Skeleton, Switch, Textarea } from "@/components/ui";
 import { api, ApiError, useApi, useFormError } from "@/lib/client";
@@ -290,6 +290,8 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
   const [taxGroupId, setTaxGroupId] = useState(item.taxGroupId ?? "");
   const [code, setCode] = useState(item.code ?? "");
   const [active, setActive] = useState(item.isActive ?? true);
+  const [jain, setJain] = useState(item.jain ?? false);
+  const [packaging, setPackaging] = useState(item.packaging ? fromMinor(item.packaging, cur) : "");
   const { me } = useMe();
   // Per branch: a dish one outlet doesn't serve, has run out of, or sells at its own price.
   const { data: branchData } = useApi<{ branches: BranchRow[] }>(item.id ? `/menu/items/${item.id}/branches` : null);
@@ -325,7 +327,10 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
       if (vp === null || Number.isNaN(vp)) return err.set(new ApiError(400, "invalid_input", `Enter a price for ${v.name || "each size"}.`, "variants"));
       vs.push({ id: v.id, name: v.name, price: vp });
     }
+    const pack = packaging.trim() === "" ? 0 : toMinor(packaging, cur);
+    if (pack === null || Number.isNaN(pack)) return err.set(new ApiError(400, "invalid_input", "Enter a packaging charge, like 10, or leave it empty.", "packaging"));
     const body = {
+      jain, packaging: pack,
       categoryId, name, description, price: hasVariants ? Math.min(...vs.map((v) => v.price)) : p, image: image?.name ?? null, diet: diet || null, allergens,
       variants: vs, groupIds, taxGroupId: taxGroupId || null, code: code.trim() || null, isActive: active, isAvailable: item.isAvailable ?? true,
     };
@@ -452,6 +457,15 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
             ))}
           </div>
         </fieldset>
+
+        <label className="flex items-center justify-between gap-4 rounded-md bg-subtle px-3 py-2.5">
+          <span><span className="flex items-center gap-2 text-sm font-medium text-heading">Jain <JainTag /></span><span className="text-[13px] text-muted">No onion, garlic or root vegetables. Guests see the tag.</span></span>
+          <Switch checked={jain} onChange={setJain} label="Jain" />
+        </label>
+
+        <Field id="item-pack" label="Packaging charge (optional)" error={err.field("packaging")} hint="Added for each one on takeaway and delivery orders, like a box or a container. Taxed with the food.">
+          <Input id="item-pack" inputMode="decimal" value={packaging} placeholder="0" className="max-w-[160px]" onChange={(e) => setPackaging(e.target.value)} invalid={!!err.field("packaging")} />
+        </Field>
 
         <fieldset>
           <legend className="mb-2 text-sm font-medium text-heading">Allergens</legend>

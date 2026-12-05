@@ -363,7 +363,11 @@ func (s *Server) guestMenu(w http.ResponseWriter, r *http.Request) error {
 			branches = list
 		}
 	}
+	// Only ask for a coupon code when the restaurant has one guests can use.
+	var coupons bool
+	_ = s.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM coupons WHERE restaurant_id=$1 AND active AND guests AND (ends_on IS NULL OR ends_on >= $2::date))`, g.RestaurantID, now.Format("2006-01-02")).Scan(&coupons)
 	return ok(w, map[string]any{
+		"coupons": coupons && g.Kiosk == nil,
 		"booking": booking, "branch": map[string]any{"id": g.BranchID, "name": branchName}, "branches": branches,
 		"restaurant": map[string]any{"name": g.Name, "slug": g.Slug, "currency": g.Currency, "address": g.Address, "phone": g.Phone,
 			"logoUrl": mediaURL(g.Settings.Logo), "coverUrl": mediaURL(g.Settings.Cover), "accent": g.Settings.Accent, "theme": g.Settings.Theme, "welcome": g.Settings.Welcome},

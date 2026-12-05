@@ -30,6 +30,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/deliveries", label: "Deliveries", Icon: IconScooter, show: (me) => can(me, "delivery.manage") && has(me, "delivery") },
       { href: "/app/customers", label: "Customers", Icon: IconUser, show: (me) => can(me, "customers.view") && has(me, "customers") },
       { href: "/app/loyalty", label: "Loyalty", Icon: IconGift, show: (me) => can(me, "customers.view") && has(me, "loyalty") },
+      { href: "/app/coupons", label: "Coupons", Icon: IconPercent, show: (me) => can(me, "settings.manage") },
       { href: "/app/messages", label: "Messages", Icon: IconMessage, show: (me) => can(me, "settings.manage") && has(me, "sms", "whatsapp") },
     ],
   },

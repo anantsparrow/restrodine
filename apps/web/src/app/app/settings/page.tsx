@@ -13,12 +13,13 @@ export default function SettingsPage() {
   const { me } = useMe();
   return (
     <div>
-      <PageHeader title="Settings" />
+      <PageHeader title={me && !can(me, "settings.manage") ? "Your account" : "Settings"} />
       <div className="grid items-start gap-6 xl:grid-cols-[1.4fr_1fr]">
         {me?.restaurant && can(me, "settings.manage") && <RestaurantForm />}
         <div className="space-y-6">
           <ProfileForm />
           <PasswordForm />
+          {me?.restaurant && !me.role?.isOwner && <PinForm hasPin={!!me.hasPin} />}
           <Card title="Two-step sign-in" description="A code from your phone after your password.">
             <div className="flex items-center justify-between gap-4">
               <span className="text-sm text-body">{me?.user.twoFactor ? "On" : "Off"}</span>
@@ -141,6 +142,44 @@ function PasswordForm() {
           <Field id="new" label="New password" hint="At least 8 characters." error={err.field("new")}><Input id="new" type="password" autoComplete="new-password" required minLength={8} value={f.new} onChange={(e) => setF({ ...f, new: e.target.value })} /></Field>
         </div>
         <div className="flex justify-end"><Button type="submit" busy={busy}>Change password</Button></div>
+      </form>
+    </Card>
+  );
+}
+
+/** A PIN to switch in on the restaurant's shared till, instead of an email and password. */
+function PinForm({ hasPin }: { hasPin: boolean }) {
+  const toast = useToast();
+  const { refreshMe } = useMe();
+  const [f, setF] = useState({ pin: "", password: "" });
+  const [busy, setBusy] = useState(false);
+  const err = useFormError();
+  async function save(remove = false) {
+    setBusy(true);
+    err.clear();
+    try {
+      await api("/me/pin", { method: "PUT", body: { pin: remove ? "" : f.pin, password: f.password } });
+      setF({ pin: "", password: "" });
+      toast(remove ? "PIN removed" : "PIN saved. Use it on the shared till.");
+      void refreshMe();
+    } catch (e) {
+      err.set(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card title="Till PIN" description={hasPin ? "Set. Tap your name on the shared till and enter it." : "For the shared tablet at the counter: tap your name and enter your PIN instead of signing in."}>
+      <form onSubmit={(e) => { e.preventDefault(); void save(); }} className="space-y-4">
+        {err.general && <Banner tone="bad">{err.general}</Banner>}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field id="pin" label={hasPin ? "New PIN" : "PIN"} hint="4 to 6 digits." error={err.field("pin")}><Input id="pin" type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value.replace(/\D/g, "") })} className="font-mono tracking-[.3em]" invalid={!!err.field("pin")} /></Field>
+          <Field id="pin-pw" label="Your password" error={err.field("password")}><Input id="pin-pw" type="password" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} invalid={!!err.field("password")} /></Field>
+        </div>
+        <div className="flex justify-end gap-2">
+          {hasPin && <Button type="button" variant="ghost" busy={busy} disabled={!f.password} onClick={() => void save(true)}>Remove PIN</Button>}
+          <Button type="submit" busy={busy} disabled={f.pin.length < 4 || !f.password}>{hasPin ? "Change PIN" : "Set PIN"}</Button>
+        </div>
       </form>
     </Card>
   );

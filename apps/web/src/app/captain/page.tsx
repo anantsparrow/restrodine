@@ -52,7 +52,7 @@ export default function Captain() {
             {data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
         )}
-        <a href="/app" className="text-[13px] font-medium text-muted hover:text-heading">Exit</a>
+        <a href="/app?home=1" className="text-[13px] font-medium text-muted hover:text-heading">Exit</a>
       </header>
       {data.areas.length > 0 && (
         <div className="flex gap-2 overflow-x-auto px-4 pt-3">
@@ -102,6 +102,14 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
   const [picking, setPicking] = useState<MenuItem | null>(null);
   const [showTicket, setShowTicket] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Guests at the table: picked before the first order, changed later on the open order.
+  const [covers, setCovers] = useState<number | null>(null);
+  const shownCovers = covers ?? order?.covers ?? null;
+  async function changeCovers(n: number) {
+    const v = Math.max(1, Math.min(50, n));
+    setCovers(v);
+    if (order) await api(`/orders/${order.id}/covers`, { method: "POST", body: { covers: v } }).catch((e) => toast((e as Error).message, "bad"));
+  }
   const cur = floor.currency;
 
   const items = useMemo(() => {
@@ -135,7 +143,7 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
       if (orderId) {
         await api(`/orders/${orderId}/items`, { method: "POST", body: { items: body } });
       } else {
-        await api("/captain/orders", { method: "POST", body: { branchId: floor.branchId, type: "dine_in", tableId: table.id, items: body } });
+        await api("/captain/orders", { method: "POST", body: { branchId: floor.branchId, type: "dine_in", tableId: table.id, items: body, covers: shownCovers } });
       }
       sentSound();
       toast(floor.kitchen ? "Sent to the kitchen" : "Order saved");
@@ -157,6 +165,11 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
           <div className="min-w-0 flex-1">
             <p className="text-[15px] font-semibold text-heading">Table {table.name}</p>
             <p className="text-[12px] text-muted">{order ? `Order #${order.number} · ${money(order.total, cur)} so far` : "New order"}</p>
+          </div>
+          <div className="flex items-center rounded-md ring-1 ring-line-strong" role="group" aria-label="Guests at the table">
+            <button type="button" className="grid size-9 place-items-center text-lg text-muted" aria-label="One guest fewer" onClick={() => void changeCovers((shownCovers ?? 2) - 1)}>−</button>
+            <span className="min-w-12 text-center text-[13px] text-heading tabular-nums">{shownCovers ?? "–"} <span className="text-muted">guest{shownCovers === 1 ? "" : "s"}</span></span>
+            <button type="button" className="grid size-9 place-items-center text-lg text-muted" aria-label="One guest more" onClick={() => void changeCovers((shownCovers ?? 0) + 1)}>+</button>
           </div>
           {order && <Button size="sm" onClick={() => void printBill(order.id).then((m) => toast(m))}><IconPrint />Bill</Button>}
         </div>

@@ -51,6 +51,8 @@ func (s *Server) orderItems(ctx context.Context, orderID string, includeVoided b
 }
 
 type staffOrder struct {
+	Covers        *int    `json:"covers"`
+	Complimentary bool    `json:"complimentary"`
 	ID            string  `json:"id"`
 	BranchID      string  `json:"branchId"`
 	Number        int     `json:"number"`
@@ -82,10 +84,10 @@ type staffOrder struct {
 }
 
 // orderExtraCols are the customer and delivery columns every staff order view reads (needs "LEFT JOIN drivers d ON d.id=o.driver_id").
-const orderExtraCols = `o.customer_id, o.delivery_status, o.delivery_address, o.delivery_landmark, o.driver_id, d.name`
+const orderExtraCols = `o.customer_id, o.delivery_status, o.delivery_address, o.delivery_landmark, o.driver_id, d.name, o.covers, o.complimentary`
 
 func (o *staffOrder) extra() []any {
-	return []any{&o.CustomerID, &o.DeliveryStatus, &o.DeliveryAddress, &o.DeliveryLandmark, &o.DriverID, &o.Driver}
+	return []any{&o.CustomerID, &o.DeliveryStatus, &o.DeliveryAddress, &o.DeliveryLandmark, &o.DriverID, &o.Driver, &o.Covers, &o.Complimentary}
 }
 
 // listOrders: view=active (still in progress), today (everything since local midnight), or a past day (date=YYYY-MM-DD).

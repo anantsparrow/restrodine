@@ -44,7 +44,9 @@ export interface Restaurant {
 export interface Me {
   user: { id: string; email: string; name: string; isSuperadmin: boolean; emailVerified: boolean; twoFactor: boolean };
   restaurant: Restaurant | null;
-  role: { name: string; isOwner: boolean; permissions: string[] } | null;
+  role: { name: string; isOwner: boolean; permissions: string[]; maxDiscountBp?: number | null } | null;
+  /** The member has a PIN for switching in on a shared till; till: this browser is a shared till. */
+  hasPin?: boolean; till?: boolean;
   access?: { locked: boolean; suspended: boolean; pastDue: boolean };
   restaurants: { id: string; name: string; role: string; current: boolean }[];
 }

@@ -152,6 +152,12 @@ function StaffHome({ me, first }: { me: Me; first: string }) {
     { href: "/app/register", title: "Register", text: "Open and close the cash drawer.", show: can(me, "cash.manage") && has(me, "cash_register") },
     { href: "/app/menu", title: "Menu", text: "See dishes and mark them sold out.", show: can(me, "menu.view") && has(me, "menu") },
   ].filter((t) => t.show);
+  // On a phone, a waiter's work is the Captain app: go straight there.
+  // ?home=1 (the Captain app's own link back) keeps this page.
+  const captain = tools.some((t) => t.href === "/captain");
+  useEffect(() => {
+    if (captain && window.matchMedia("(max-width: 639px)").matches && !new URLSearchParams(window.location.search).has("home")) window.location.replace("/captain");
+  }, [captain]);
   return (
     <div>
       <PageHeader title={`${greeting()}, ${first}`} description={`${me.restaurant!.name} · ${me.role?.name}`} />

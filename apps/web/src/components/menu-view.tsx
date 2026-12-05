@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { DietMark } from "@/components/menu-bits";
+import { DietMark, JainTag } from "@/components/menu-bits";
 import { money } from "@/lib/format";
 import { onAccent } from "@/lib/guest";
 import { type MenuItem, fromPrice } from "@/lib/menu";
@@ -165,7 +165,7 @@ export function Dish({ theme: t, item: it, currency, accent, inCart, canOrder, o
         <Tap preview={preview} onOpen={onOpen} disabled={!it.isAvailable} className="flex w-full items-start gap-3 py-3.5 text-left disabled:opacity-60">
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2">
-              <DietMark diet={it.diet} size={12} />
+              <DietMark diet={it.diet} size={12} />{it.jain && <JainTag />}
               {nameEl(big ? "text-[20px]" : "text-[16px]")}
               <span className="min-w-4 flex-1 translate-y-[-3px] border-b border-dotted border-line-strong" aria-hidden="true" />
               <span className="text-[15px] text-heading tabular-nums">{price}</span>
@@ -190,7 +190,7 @@ export function Dish({ theme: t, item: it, currency, accent, inCart, canOrder, o
             <span className="h-1 w-full" style={{ background: accent }} aria-hidden="true" />
           )}
           <span className="flex flex-1 flex-col p-3">
-            <span className="flex items-center gap-1.5"><DietMark diet={it.diet} size={11} />{soldOut}</span>
+            <span className="flex items-center gap-1.5"><DietMark diet={it.diet} size={11} />{it.jain && <JainTag />}{soldOut}</span>
             {nameEl("mt-1 line-clamp-2 text-[15px] leading-snug")}
             {!it.imageUrl && it.description && <span className="mt-1 line-clamp-3 text-[12px] text-muted">{it.description}</span>}
             <span className="mt-auto flex items-center justify-between pt-2">
@@ -213,7 +213,7 @@ export function Dish({ theme: t, item: it, currency, accent, inCart, canOrder, o
           )}
           <span className="flex items-start gap-3 p-4">
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2"><DietMark diet={it.diet} size={12} />{soldOut}</span>
+              <span className="flex items-center gap-2"><DietMark diet={it.diet} size={12} />{it.jain && <JainTag />}{soldOut}</span>
               {nameEl(`mt-1 ${big ? "text-[24px] leading-none tracking-wide" : "text-[17px]"} ${t.caps ? "uppercase" : ""}`)}
               {it.description && <span className="mt-1 line-clamp-2 block text-[13px] text-muted">{it.description}</span>}
               <span className="mt-2 block text-[16px] font-semibold text-heading tabular-nums">{price}</span>
@@ -230,7 +230,7 @@ export function Dish({ theme: t, item: it, currency, accent, inCart, canOrder, o
     <li>
       <Tap preview={preview} onOpen={onOpen} disabled={!it.isAvailable} className="flex w-full gap-4 py-4 text-left disabled:opacity-60">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2"><DietMark diet={it.diet} size={13} />{soldOut}</div>
+          <div className="flex items-center gap-2"><DietMark diet={it.diet} size={13} />{it.jain && <JainTag />}{soldOut}</div>
           {nameEl("mt-1 text-[15px]")}
           <p className="mt-0.5 text-[15px] text-heading tabular-nums">{price}</p>
           {it.description && <p className="mt-1 line-clamp-2 text-[13px] text-muted">{it.description}</p>}

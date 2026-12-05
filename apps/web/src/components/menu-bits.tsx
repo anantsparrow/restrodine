@@ -20,6 +20,11 @@ export function DietMark({ diet, size = 14 }: { diet: Diet | null; size?: number
   );
 }
 
+/** Made the Jain way: no onion, garlic or root vegetables. */
+export function JainTag() {
+  return <span title="Jain: no onion, garlic or root vegetables" className="shrink-0 rounded-[3px] px-1 py-px text-[10px] leading-none font-semibold tracking-wide text-[#1a8a3a] ring-1 ring-[#1a8a3a]/50 ring-inset">JAIN</span>;
+}
+
 /** Pick, preview and remove one image. value is the stored file name; url the preview. */
 export function ImagePicker({ url, onChange, aspect = "aspect-[4/3]", label = "Photo", hint }: { url: string | null; onChange: (v: { name: string; url: string } | null) => void; aspect?: string; label?: string; hint?: string }) {
   const input = useRef<HTMLInputElement>(null);

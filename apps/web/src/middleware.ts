@@ -55,6 +55,12 @@ export async function middleware(req: NextRequest) {
     // Fast redirect for signed-out visitors; the API still checks the session on every call.
     if (PROTECTED.some((p) => path === p || path.startsWith(p + "/")) && !req.cookies.has("rd_session")) {
       const url = req.nextUrl.clone();
+      // A shared till goes back to its PIN screen, not the email sign-in.
+      if (req.cookies.has("rd_till") && !path.startsWith("/admin")) {
+        url.pathname = "/till";
+        url.search = "";
+        return NextResponse.redirect(url);
+      }
       url.pathname = "/login";
       url.search = `?next=${encodeURIComponent(path + req.nextUrl.search)}`;
       return NextResponse.redirect(url);

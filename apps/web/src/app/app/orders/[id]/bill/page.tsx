@@ -97,9 +97,10 @@ export default function BillPrint() {
         <div className={dash} />
         <dl className="space-y-0.5">
           <Row k="Subtotal" v={m(b.subtotal)} />
-          {b.discountAmount > 0 && <Row k={`Discount${b.discountKind === "percent" ? ` ${pct(b.discountValue)}` : ""}`} v={`-${m(b.discountAmount)}`} />}
+          {b.discountAmount > 0 && <Row k={b.complimentary ? `Complimentary${b.compReason ? ` (${b.compReason})` : ""}` : b.coupon ? `Coupon ${b.coupon}` : `Discount${b.discountKind === "percent" ? ` ${pct(b.discountValue)}` : ""}`} v={`-${m(b.discountAmount)}`} />}
           {b.serviceCharge > 0 && <Row k={`Service charge ${pct(b.serviceBp)}`} v={m(b.serviceCharge)} />}
           {(b.deliveryFee ?? 0) > 0 && <Row k="Delivery" v={m(b.deliveryFee!)} />}
+          {(b.packaging ?? 0) > 0 && <Row k="Packaging" v={m(b.packaging!)} />}
           {b.taxes.map((t) => <Row key={t.name + t.rateBp} k={`${t.name} ${pct(t.rateBp)}${b.taxInclusive ? " incl." : ""} on ${m(t.base)}`} v={m(t.amount)} />)}
           {b.rounding !== 0 && <Row k="Round off" v={m(b.rounding)} />}
         </dl>

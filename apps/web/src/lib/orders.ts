@@ -5,6 +5,7 @@ export interface Line {
   unitPrice: number; quantity: number; note: string | null; lineTotal: number; voided: boolean; voidReason?: string | null;
 }
 export interface Order {
+  covers?: number | null; complimentary?: boolean;
   id: string; branchId: string; number: number; source: string; type: string; status: string; table: string | null; tableId: string | null;
   customerName: string | null; customerPhone: string | null; note: string | null; total: number; currency: string;
   paymentStatus: string; paymentMethod: string | null; payOnline: boolean; awaitingPayment: boolean; cancelReason: string | null;

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { IconCheck, IconChevrons, IconExternal, IconLogout, IconShield, IconSidebar } from "./icons";
+import { IconCheck, IconChevrons, IconExternal, IconLock, IconLogout, IconShield, IconSidebar, IconUser } from "./icons";
 import { Mark } from "./logo";
 import { ToastProvider } from "./toast";
 import { api, type ApiError } from "@/lib/client";
@@ -164,6 +164,11 @@ function Workspace({ me, collapsed, name, sub }: { me: Me | null; collapsed: boo
     forgetDevice();
     window.location.href = "/login";
   }
+  // On a shared till: sign out to the PIN screen, keeping the till set up.
+  async function lock() {
+    await api("/till/lock", { method: "POST" }).catch(() => null);
+    window.location.href = "/till";
+  }
   return (
     <div ref={ref} className="relative flex h-14 shrink-0 items-center border-b border-line px-3">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={`flex h-10 w-full items-center gap-2.5 rounded-md text-left hover:bg-hover ${collapsed ? "justify-center" : "px-2"}`}>
@@ -201,8 +206,10 @@ function Workspace({ me, collapsed, name, sub }: { me: Me | null; collapsed: boo
           <div className="py-1">
             {me?.user.isSuperadmin && <Link href="/admin" className="flex h-8 items-center gap-2.5 px-3 text-sm hover:bg-hover"><IconShield className="text-faint" />Platform admin</Link>}
             {me?.restaurant && <Link href="/app" className="flex h-8 items-center gap-2.5 px-3 text-sm hover:bg-hover"><IconExternal className="text-faint" />Restaurant workspace</Link>}
+            <Link href="/app/settings" className="flex h-8 items-center gap-2.5 px-3 text-sm hover:bg-hover"><IconUser className="text-faint" />Your account</Link>
           </div>
           <div className="border-t border-line pt-1">
+            {me?.till && <button type="button" onClick={lock} className="flex h-8 w-full items-center gap-2.5 px-3 text-left text-sm font-medium text-heading hover:bg-hover"><IconLock className="text-faint" />Lock till</button>}
             <button type="button" onClick={signOut} className="flex h-8 w-full items-center gap-2.5 px-3 text-left text-sm hover:bg-hover"><IconLogout className="text-faint" />Sign out</button>
           </div>
         </div>

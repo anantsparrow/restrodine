@@ -4,6 +4,7 @@ export interface MenuItem {
   id: string; categoryId: string; name: string; description: string; price: number;
   image: string | null; imageUrl: string | null; diet: Diet | null; allergens: string[];
   isAvailable: boolean; isActive: boolean; variants: Variant[]; groupIds: string[]; taxGroupId?: string | null; code?: string | null;
+  jain?: boolean; packaging?: number;
 }
 export interface Category { id: string; name: string; description: string; isActive: boolean; availableFrom: string | null; availableTo: string | null; items: MenuItem[] }
 export interface Option { id: string; name: string; price: number; isAvailable: boolean }

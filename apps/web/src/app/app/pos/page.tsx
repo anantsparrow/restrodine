@@ -5,9 +5,9 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { can, useMe } from "@/components/app-shell";
 import { IconArrowLeft, IconClose, IconPlus, IconPrint, IconScooter, IconScreen, IconSearch, IconUser } from "@/components/icons";
 import { CustomerFields, type FoundCustomer, fmtPhone } from "@/components/guests";
-import { DietMark } from "@/components/menu-bits";
+import { DietMark, JainTag } from "@/components/menu-bits";
 import { useToast } from "@/components/toast";
-import { Badge, Banner, Button, Dialog, Empty, Field, Input, Segmented, Select, Skeleton } from "@/components/ui";
+import { Badge, Banner, Button, Dialog, Empty, Field, Input, Menu, Segmented, Select, Skeleton } from "@/components/ui";
 import { api, ApiError, useApi } from "@/lib/client";
 import { type Terminal, savedTill, saveTill } from "@/lib/till";
 import { printBill, printKot } from "@/lib/print";
@@ -17,7 +17,7 @@ import { type OfflineBilling, offlineBill } from "@/lib/bill-math";
 import { cachedPos, cachePos, discardOffline, newRef, nextLocalNo, type OfflineOrder, printOfflineReceipt, readOutbox, saveOffline, useOffline } from "@/lib/offline";
 import { money } from "@/lib/format";
 import { type Category, type Group, type MenuItem, fromPrice, groupRule } from "@/lib/menu";
-import { type Bill, BillSummary, DiscountDialog, GstinDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
+import { type Bill, BillSummary, CompDialog, CouponDialog, CoversDialog, DiscountDialog, GstinDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
 import { DELIVERY_STATUS, KOT_STATUS, type Kot, type Order, ORDER_STATUS, minsSince, sentSound, sinceLabel, useLive, useNow } from "@/lib/orders";
 
 interface OpenOrder { id: string; tableId: string | null; number: number; type: string; status: string; customerName: string | null; total: number; paymentStatus: string; source: string; createdAt: string }
@@ -194,7 +194,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
   const toast = useToast();
   const now = useNow();
   const [order, setOrder] = useState<{ order: Order; kots: Kot[]; bill: Bill } | null>(null);
-  const [dialog, setDialog] = useState<null | "pay" | "discount" | "refund" | "gstin">(null);
+  const [dialog, setDialog] = useState<null | "pay" | "discount" | "refund" | "gstin" | "coupon" | "comp" | "covers">(null);
   const [voidPay, setVoidPay] = useState<Payment | null>(null);
   const [change, setChange] = useState(0);
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -419,10 +419,10 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
             <kbd className="rounded border border-line-strong px-1 text-[11px] text-muted">/</kbd>
           </label>
           {parsed.qty > 1 && <span className="rounded-md bg-brand-soft px-2 py-1 text-[13px] font-medium text-heading">{parsed.qty} ×</span>}
-          <Button variant="ghost" className="ml-auto" onClick={() => setKeysHelp(true)} title="Keyboard shortcuts (?)">Shortcuts</Button>
+          <Button variant="ghost" className="ml-auto hidden xl:inline-flex" onClick={() => setKeysHelp(true)} title="Keyboard shortcuts (?)">Shortcuts</Button>
         </div>
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Categories" className="w-44 shrink-0 overflow-y-auto border-r border-line bg-bg p-2">
+          <nav aria-label="Categories" className="hidden w-44 shrink-0 overflow-y-auto border-r border-line bg-bg p-2 xl:block">
             {[{ id: "all", name: "All items", items: data.categories.flatMap((c) => c.items) }, ...data.categories].map((c) => (
               <button key={c.id} type="button" onClick={() => { setCat(c.id); setQ(""); }}
                 className={`mb-0.5 flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm ${cat === c.id && !q ? "bg-brand-soft font-medium text-heading" : "text-ink hover:bg-subtle"}`}>
@@ -431,8 +431,15 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
             ))}
           </nav>
           <div className="min-w-0 flex-1 overflow-y-auto bg-app p-4">
+            {/* On a 1024 px tablet the category list becomes a row of chips, leaving the width to the dishes. */}
+            <div className="-mx-4 -mt-4 mb-3 flex gap-1.5 overflow-x-auto border-b border-line bg-bg px-4 py-2 xl:hidden" role="group" aria-label="Categories">
+              {[{ id: "all", name: "All", items: [] as unknown[] }, ...data.categories].map((c) => (
+                <button key={c.id} type="button" onClick={() => { setCat(c.id); setQ(""); }}
+                  className={`h-8 shrink-0 rounded-full px-3 text-[13px] ring-1 ring-inset ${cat === c.id && !q ? "bg-heading font-medium text-bg ring-heading" : "text-ink ring-line-strong hover:bg-subtle"}`}>{c.name}</button>
+              ))}
+            </div>
             {items.length === 0 ? <p className="py-16 text-center text-sm text-muted">No items match.</p> : (
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5">
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5">
                 {items.map((it, idx) => {
                   const p = fromPrice(it);
                   const active = !!q.trim() && idx === hl;
@@ -441,7 +448,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
                     <li key={it.id}>
                       <button type="button" disabled={!it.isAvailable || !!closed} onClick={() => tapItem(it)}
                         className={`relative flex h-[92px] w-full flex-col rounded-lg bg-bg p-3 text-left shadow-card ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${active ? "ring-2 ring-brand" : inTicket ? "ring-brand" : "ring-line hover:ring-line-strong"}`}>
-                        <span className="flex items-start gap-1.5"><DietMark diet={it.diet} size={11} /><span className="line-clamp-2 flex-1 text-[13px] leading-snug font-medium text-heading">{it.name}</span>{it.code && <span className="shrink-0 rounded bg-subtle px-1 font-mono text-[10px] text-muted">{it.code}</span>}</span>
+                        <span className="flex items-start gap-1.5"><DietMark diet={it.diet} size={11} />{it.jain && <JainTag />}<span className="line-clamp-2 flex-1 text-[13px] leading-snug font-medium text-heading">{it.name}</span>{it.code && <span className="shrink-0 rounded bg-subtle px-1 font-mono text-[10px] text-muted">{it.code}</span>}</span>
                         <span className="mt-auto flex items-center justify-between text-[13px]">
                           <span className="text-ink tabular-nums">{p.from && <span className="text-muted">from </span>}{money(p.price, cur)}</span>
                           {!it.isAvailable ? <span className="text-[12px] text-bad">Sold out</span> : (it.variants.length > 0 || it.groupIds.length > 0) && <span className="text-[11px] text-faint">Options</span>}
@@ -458,7 +465,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
       </div>
 
       {/* ticket */}
-      <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-bg">
+      <aside className="flex w-[330px] shrink-0 flex-col border-l border-line bg-bg xl:w-[380px]">
         <header className="border-b border-line px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-heading">{title}</h2>
@@ -624,8 +631,13 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
               <div className="flex gap-2">
                 <Button className="flex-1" onClick={() => void printBill(o.id).then((m) => toast(m))}><IconPrint />Print bill</Button>
                 {canDiscount && bill.paid === 0 && (!bill.billNo || canCancel) && <Button className="flex-1" onClick={() => setDialog("discount")}>{bill.discountKind ? "Edit discount" : "Discount"}</Button>}
-                {india && canPay && (!bill.billNo || canCancel) && <Button className="flex-1" onClick={() => setDialog("gstin")} title={bill.customerGstin ?? "Add a business guest's GSTIN"}>{bill.customerGstin ? "GSTIN added" : "GSTIN"}</Button>}
                 {canPay && bill.balance > 0 && (o.status === "placed" || o.status === "ready") && <Button className="flex-1" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment</Button>}
+                <Menu label="More bill actions" items={[
+                  ...(o.type === "dine_in" ? [{ label: bill.covers ? `Guests: ${bill.covers}` : "Number of guests", onSelect: () => setDialog("covers") }] : []),
+                  ...(canPay && bill.paid === 0 && !bill.complimentary && (!bill.billNo || canCancel) ? [{ label: bill.coupon ? `Coupon ${bill.coupon}` : "Apply a coupon", onSelect: () => setDialog("coupon") }] : []),
+                  ...(india && canPay && (!bill.billNo || canCancel) ? [{ label: bill.customerGstin ? "Business GSTIN added" : "Business GSTIN", onSelect: () => setDialog("gstin") }] : []),
+                  ...(canCancel && bill.paid === 0 ? [{ label: bill.complimentary ? "On the house" : "Make it on the house", onSelect: () => setDialog("comp") }] : []),
+                ]} />
               </div>
             </div>
           ) : bill ? (
@@ -647,6 +659,9 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
         onDone={(b, ch) => { setDialog(null); setChange(ch); billChanged(b); toast(b.balance <= 0 ? (ch > 0 ? `Paid. Give ${money(ch, cur, { exact: true })} change.` : "Paid in full") : `Part paid. ${money(b.balance, cur, { exact: true })} still due.`); }} />}
       {dialog === "discount" && o && bill && <DiscountDialog orderId={o.id} bill={bill} currency={cur} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Discount updated"); }} />}
       {dialog === "gstin" && o && bill && <GstinDialog orderId={o.id} bill={bill} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast(b.customerGstin ? "GSTIN added to the bill" : "GSTIN removed"); }} />}
+      {dialog === "coupon" && o && bill && <CouponDialog orderId={o.id} bill={bill} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast(b.coupon ? `Coupon ${b.coupon} applied` : "Coupon removed"); }} />}
+      {dialog === "comp" && o && bill && <CompDialog orderId={o.id} bill={bill} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast(b.complimentary ? "On the house" : "Charged again"); }} />}
+      {dialog === "covers" && o && bill && <CoversDialog orderId={o.id} covers={bill.covers ?? null} onClose={() => setDialog(null)} onDone={(n) => { setDialog(null); billChanged({ ...bill, covers: n }); toast(n ? `${n} guest${n === 1 ? "" : "s"}` : "Guests cleared"); }} />}
       {dialog === "refund" && o && bill && <RefundDialog orderId={o.id} bill={bill} currency={cur} terminalId={till} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Refund recorded"); }} />}
       {voidPay && <VoidPaymentDialog payment={voidPay} currency={cur} onClose={() => setVoidPay(null)} onDone={(b) => { setVoidPay(null); billChanged(b); toast("Payment voided"); }} />}
       <Dialog open={keysHelp} onClose={() => setKeysHelp(false)} title="Keyboard shortcuts" width={440} footer={<Button variant="primary" onClick={() => setKeysHelp(false)}>Got it</Button>}>

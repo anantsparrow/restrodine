@@ -17,6 +17,7 @@ export interface Bill {
   loyalty?: { customer: string; points: number; pointValue: number; minRedeem: number; maxPoints: number } | null;
   /** A business guest's GST registration: the bill becomes a B2B tax invoice. */
   customerGstin?: string | null; customerCompany?: string | null;
+  packaging?: number; complimentary?: boolean; compReason?: string | null; coupon?: string | null; covers?: number | null;
 }
 
 export const METHOD: Record<string, string> = { cash: "Cash", card: "Card", upi: "UPI", online: "Online", other: "Other", split: "Split", points: "Points" };
@@ -30,10 +31,11 @@ export function BillSummary({ bill, currency, compact = false }: { bill: Bill; c
     <dl className={`space-y-1 ${compact ? "text-[13px]" : "text-sm"}`}>
       <div className={`${row} text-muted`}><dt>Items</dt><dd className="tabular-nums">{m(bill.subtotal)}</dd></div>
       {bill.discountAmount > 0 && (
-        <div className={`${row} text-ok`}><dt className="truncate">Discount{bill.discountKind === "percent" ? ` ${pct(bill.discountValue)}` : ""}{bill.discountReason ? ` · ${bill.discountReason}` : ""}</dt><dd className="tabular-nums">−{m(bill.discountAmount)}</dd></div>
+        <div className={`${row} text-ok`}><dt className="truncate">{bill.complimentary ? `Complimentary${bill.compReason ? ` · ${bill.compReason}` : ""}` : bill.coupon ? `Coupon ${bill.coupon}` : <>Discount{bill.discountKind === "percent" ? ` ${pct(bill.discountValue)}` : ""}{bill.discountReason ? ` · ${bill.discountReason}` : ""}</>}</dt><dd className="tabular-nums">−{m(bill.discountAmount)}</dd></div>
       )}
       {bill.serviceCharge > 0 && <div className={`${row} text-muted`}><dt>Service charge {bill.serviceBp ? pct(bill.serviceBp) : ""}</dt><dd className="tabular-nums">{m(bill.serviceCharge)}</dd></div>}
       {(bill.deliveryFee ?? 0) > 0 && <div className={`${row} text-muted`}><dt>Delivery</dt><dd className="tabular-nums">{m(bill.deliveryFee!)}</dd></div>}
+      {(bill.packaging ?? 0) > 0 && <div className={`${row} text-muted`}><dt>Packaging</dt><dd className="tabular-nums">{m(bill.packaging!)}</dd></div>}
       {bill.taxes.map((t) => (
         <div key={`${t.name}${t.rateBp}`} className={`${row} text-muted`}><dt>{t.name} {pct(t.rateBp)}{bill.taxInclusive ? " (included)" : ""}</dt><dd className="tabular-nums">{m(t.amount)}</dd></div>
       ))}
@@ -328,6 +330,103 @@ export function GstinDialog({ orderId, bill, onClose, onDone }: { orderId: strin
         </Field>
         {err.general && <Banner tone="bad">{err.general}</Banner>}
       </div>
+    </Dialog>
+  );
+}
+
+/** Apply a coupon code to the order, or take it off. It replaces a manual discount. */
+export function CouponDialog({ orderId, bill, onClose, onDone }: { orderId: string; bill: Bill; onClose: () => void; onDone: (b: Bill) => void }) {
+  const [code, setCode] = useState(bill.coupon ?? "");
+  const [busy, setBusy] = useState(false);
+  const err = useFormError();
+  async function save(clear = false) {
+    err.clear();
+    setBusy(true);
+    try {
+      const r = await api<{ bill: Bill }>(`/orders/${orderId}/coupon`, { method: "POST", body: { code: clear ? "" : code } });
+      onDone(r.bill);
+    } catch (e) {
+      err.set(e);
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onClose={onClose} title="Coupon" width={400} footer={<>
+      {bill.coupon && <Button variant="ghost" className="mr-auto" onClick={() => void save(true)}>Remove</Button>}
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" busy={busy} disabled={!code.trim()} onClick={() => void save()}>Apply</Button>
+    </>}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <Field id="coupon-code" label="Coupon code" hint={bill.discountKind && !bill.coupon ? "It replaces the discount on this bill." : undefined} error={err.any}>
+          <Input id="coupon-code" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={20} autoFocus className="font-mono uppercase" invalid={!!err.any} />
+        </Field>
+      </form>
+    </Dialog>
+  );
+}
+
+/** On the house: the bill goes to zero, with a reason, and the order is marked complimentary in reports. */
+export function CompDialog({ orderId, bill, onClose, onDone }: { orderId: string; bill: Bill; onClose: () => void; onDone: (b: Bill) => void }) {
+  const [reason, setReason] = useState(bill.compReason ?? "");
+  const [busy, setBusy] = useState(false);
+  const err = useFormError();
+  async function save(on: boolean) {
+    err.clear();
+    setBusy(true);
+    try {
+      const r = await api<{ bill: Bill }>(`/orders/${orderId}/complimentary`, { method: "POST", body: { on, reason } });
+      onDone(r.bill);
+    } catch (e) {
+      err.set(e);
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onClose={onClose} title={bill.complimentary ? "On the house" : "Make it on the house"} width={420} footer={<>
+      {bill.complimentary && <Button variant="ghost" className="mr-auto" onClick={() => void save(false)}>Charge it again</Button>}
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" busy={busy} onClick={() => void save(true)}>{bill.complimentary ? "Save" : "Make complimentary"}</Button>
+    </>}>
+      <div className="space-y-3">
+        <p className="text-sm text-muted">The bill comes to zero, with no service charge, packaging or delivery fee. It stays in your reports as complimentary, with your name and the reason.</p>
+        <Field id="comp-reason" label="Why" error={err.field("reason")}>
+          <Input id="comp-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} autoFocus placeholder="Owner's guest, long wait, staff meal" invalid={!!err.field("reason")} />
+        </Field>
+        {err.general && <Banner tone="bad">{err.general}</Banner>}
+      </div>
+    </Dialog>
+  );
+}
+
+/** How many guests sit at the table, for covers and spend per guest. */
+export function CoversDialog({ orderId, covers, onClose, onDone }: { orderId: string; covers: number | null; onClose: () => void; onDone: (n: number | null) => void }) {
+  const [n, setN] = useState(covers ? String(covers) : "");
+  const [busy, setBusy] = useState(false);
+  const err = useFormError();
+  async function save() {
+    err.clear();
+    setBusy(true);
+    try {
+      const v = n.trim() === "" ? null : Number(n);
+      await api(`/orders/${orderId}/covers`, { method: "POST", body: { covers: v } });
+      onDone(v);
+    } catch (e) {
+      err.set(e);
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onClose={onClose} title="Guests at the table" width={360} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} onClick={() => void save()}>Save</Button></>}>
+      <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <div className="mb-3 grid grid-cols-6 gap-1.5">
+          {[1, 2, 3, 4, 5, 6].map((k) => (
+            <button key={k} type="button" aria-pressed={n === String(k)} onClick={() => setN(String(k))} className={`h-11 rounded-md text-base font-medium tabular-nums ring-1 ring-inset ${n === String(k) ? "bg-brand text-brand-ink ring-brand" : "text-heading ring-line-strong hover:bg-subtle"}`}>{k}</button>
+          ))}
+        </div>
+        <Field id="covers" label="Or type the number" error={err.field("covers")}>
+          <Input id="covers" inputMode="numeric" value={n} onChange={(e) => setN(e.target.value.replace(/\D/g, "").slice(0, 3))} className="max-w-[120px]" invalid={!!err.field("covers")} />
+        </Field>
+      </form>
     </Dialog>
   );
 }
