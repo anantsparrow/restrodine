@@ -67,10 +67,12 @@ export function cachedPos<T>(key: string): { at: number; data: T } | null {
 let syncing: Promise<void> | null = null;
 
 /** Sends what's waiting, oldest first. Stops at the first network failure and tries again later. */
-export function syncOutbox(): Promise<void> {
+export function syncOutbox(restaurantId: string): Promise<void> {
+  if (!restaurantId) return Promise.resolve();
   syncing ??= (async () => {
     try {
-      for (const o of readOutbox()) {
+      // Only this restaurant's: another account signed in on the same device must never send them.
+      for (const o of readOutbox().filter((x) => x.restaurantId === restaurantId)) {
         try {
           let cur = o;
           if (!cur.serverId) {
@@ -118,28 +120,28 @@ export function discardOffline(ref: string) {
 }
 
 /** Online state, waiting orders, and a sync every 20 seconds and whenever the connection comes back. */
-export function useOffline() {
+export function useOffline(restaurantId: string) {
   const [online, setOnline] = useState(true);
   const [outbox, setOutbox] = useState<OfflineOrder[]>([]);
-  const refresh = useCallback(() => setOutbox(readOutbox()), []);
+  const refresh = useCallback(() => setOutbox(readOutbox().filter((x) => x.restaurantId === restaurantId)), [restaurantId]);
   useEffect(() => {
     setOnline(navigator.onLine);
     refresh();
     listeners.add(refresh);
-    const up = () => { setOnline(true); void syncOutbox(); };
+    const up = () => { setOnline(true); void syncOutbox(restaurantId); };
     const down = () => setOnline(false);
     window.addEventListener("online", up);
     window.addEventListener("offline", down);
-    const t = setInterval(() => { if (navigator.onLine && readOutbox().length) void syncOutbox(); }, 20_000);
-    if (navigator.onLine && readOutbox().length) void syncOutbox();
+    const t = setInterval(() => { if (navigator.onLine && readOutbox().length) void syncOutbox(restaurantId); }, 20_000);
+    if (navigator.onLine && readOutbox().length) void syncOutbox(restaurantId);
     return () => {
       listeners.delete(refresh);
       window.removeEventListener("online", up);
       window.removeEventListener("offline", down);
       clearInterval(t);
     };
-  }, [refresh]);
-  return { online, setOnline, outbox, sync: syncOutbox };
+  }, [refresh, restaurantId]);
+  return { online, setOnline, outbox, sync: () => syncOutbox(restaurantId) };
 }
 
 /** A plain receipt the browser can print with no server: for orders taken offline. */

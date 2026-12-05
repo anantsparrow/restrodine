@@ -5,7 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { IconCheck, IconChevrons, IconExternal, IconLogout, IconShield, IconSidebar } from "./icons";
 import { Mark } from "./logo";
 import { ToastProvider } from "./toast";
-import { api } from "@/lib/client";
+import { api, type ApiError } from "@/lib/client";
+import { forgetDevice } from "./pwa";
 import type { Me } from "@/lib/types";
 
 export type NavItem = { href: string; label: string; Icon: (p: { className?: string }) => ReactElement; show?: (me: Me) => boolean; exact?: boolean };
@@ -38,8 +39,16 @@ export function AppShell({ groups, bottom, area, workspace, banner, headerRight,
   const [me, setMe] = useState<Me | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const refreshMe = useCallback(async () => {
-    const m = await api<Me>("/me").catch(() => null);
-    if (m) setMe(m);
+    try {
+      const m = await api<Me>("/me");
+      setMe(m);
+      try { localStorage.setItem("rd_me", JSON.stringify(m)); } catch {}
+    } catch (e) {
+      // No internet: the last known account lets the POS open offline. Any other failure shows nothing.
+      if ((e as ApiError).status === 0) {
+        try { const saved = localStorage.getItem("rd_me"); if (saved) setMe(JSON.parse(saved)); } catch {}
+      }
+    }
   }, []);
   useEffect(() => {
     void refreshMe();
@@ -152,6 +161,7 @@ function Workspace({ me, collapsed, name, sub }: { me: Me | null; collapsed: boo
   }
   async function signOut() {
     await api("/auth/logout", { method: "POST" }).catch(() => null);
+    forgetDevice();
     window.location.href = "/login";
   }
   return (

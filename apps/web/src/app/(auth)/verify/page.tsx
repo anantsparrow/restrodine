@@ -1,4 +1,5 @@
 "use client";
+import { forgetDevice } from "@/components/pwa";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -48,6 +49,7 @@ function Verify() {
 
   async function signOut() {
     await api("/auth/logout", { method: "POST", body: {} }).catch(() => {});
+    forgetDevice();
     router.replace("/login");
   }
 

@@ -41,7 +41,7 @@ function Pos() {
   const qs = new URLSearchParams({ ...(branchId ? { branchId } : {}), ...(till ? { terminalId: till } : {}) }).toString();
   const { data: fresh, error, reload } = useApi<PosData>(till === null ? null : `/pos${qs ? `?${qs}` : ""}`);
   const toast = useToast();
-  const off = useOffline();
+  const off = useOffline(me?.restaurant?.id ?? "");
   // Keep the last good start-up data so the POS can open and bill with no internet.
   const cacheKey = `${me?.restaurant?.id ?? ""}:${branchId || "default"}`;
   const [cached, setCached] = useState<PosData | null>(null);
@@ -187,6 +187,7 @@ function Pos() {
 /* ---------------------------------------------------------------- the ticket screen */
 
 function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, canVoid, canPay, canDiscount, canCash, display, customers }: { data: PosData; offline: boolean; till: string; target: Target; setTarget: (t: Target) => void; onClose: () => void; reloadFloor: () => Promise<void> | void; canVoid: boolean; canPay: boolean; canDiscount: boolean; canCash: boolean; display: boolean; customers: boolean }) {
+  const { me } = useMe();
   const cur = data.currency;
   const toast = useToast();
   const now = useNow();
@@ -332,7 +333,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
     const ol = lines.map((l) => ({ itemId: l.itemId, variantId: l.variantId, options: l.options, quantity: l.quantity, note: l.note, name: l.name, detail: l.detail, unit: l.unit, taxGroupId: taxOf(l.itemId) }));
     const bill = offlineBill(data.billing, target.type, ol.map((l) => ({ gross: l.unit * l.quantity, taxGroupId: l.taxGroupId })));
     const o: OfflineOrder = {
-      ref: newRef(), restaurantId: "", branchId: data.branchId, terminalId: till, type: target.type, tableId: target.tableId ?? "", tableName: target.tableName ?? "",
+      ref: newRef(), restaurantId: me?.restaurant?.id ?? "", branchId: data.branchId, terminalId: till, type: target.type, tableId: target.tableId ?? "", tableName: target.tableName ?? "",
       customerName: customer.name, customerPhone: customer.phone, note: customer.note, lines: ol, total: bill.total, payments: [], createdAt: new Date().toISOString(), localNo: nextLocalNo(),
     };
     saveOffline(o);
