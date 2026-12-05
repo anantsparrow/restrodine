@@ -94,7 +94,8 @@ export default function Captain() {
 function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string; name: string }; onBack: () => void }) {
   const toast = useToast();
   const orderId = floor.open.find((o) => o.tableId === table.id)?.id ?? null;
-  const { data: order, reload } = useApi<Order>(orderId ? `/orders/${orderId}` : null);
+  const { data: orderData, reload } = useApi<{ order: Order }>(orderId ? `/orders/${orderId}` : null);
+  const order = orderData?.order;
   const [lines, setLines] = useState<Line[]>([]);
   const [cat, setCat] = useState(floor.categories[0]?.id ?? "");
   const [q, setQ] = useState("");
