@@ -1,0 +1,135 @@
+"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
+import { can, useMe } from "@/components/app-shell";
+import { IconArrowRight, IconCheck } from "@/components/icons";
+import { Badge, Card, Delta, Empty, PageHeader, Skeleton } from "@/components/ui";
+import { useApi } from "@/lib/client";
+import { CYCLE_LABEL, date, daysUntil, money, STATUS } from "@/lib/format";
+import { minsSince, sinceLabel, useLive, useNow } from "@/lib/orders";
+import { countryName } from "@/lib/regions";
+import type { Restaurant } from "@/lib/types";
+
+interface Detail { restaurant: Restaurant & { email: string | null; phone: string | null; address: string | null; taxId: string | null }; checklist: { key: string; label: string; done: boolean; href: string }[] }
+
+interface Dash {
+  sales?: { today: { bills: number; net: number; average: number }; lastWeek: { bills: number; net: number } };
+  orders: { open: number; openValue: number; toAccept: number; ready: number };
+  kitchen?: { new: number; cooking: number; oldest: string | null };
+  bookings?: { count: number; covers: number; toConfirm: number; next: { name: string; partySize: number; startsAt: string; table: string | null } | null };
+  deliveries?: { needDriver: number; onTheWay: number };
+  registersOpen?: number;
+}
+
+/** What's happening right now, each tile a way into the screen that deals with it. */
+function Today({ cur }: { cur: string }) {
+  const { data, reload } = useApi<Dash>("/dashboard");
+  useLive(() => void reload());
+  const now = useNow();
+  if (!data) return <Skeleton className="mb-6 h-28" />;
+  const tiles: { href: string; label: string; value: React.ReactNode; sub: React.ReactNode; alert?: boolean }[] = [];
+  if (data.sales) tiles.push({ href: "/app/reports", label: "Sales today", value: money(data.sales.today.net, cur), sub: data.sales.lastWeek.net ? <Delta current={data.sales.today.net} previous={data.sales.lastWeek.net} /> : data.sales.today.bills ? `${data.sales.today.bills} bill${data.sales.today.bills === 1 ? "" : "s"}, avg ${money(data.sales.today.average, cur)}` : "No bills yet" });
+  tiles.push({ href: "/app/orders", label: "Open orders", value: data.orders.open, sub: data.orders.toAccept ? <span className="text-warn">{data.orders.toAccept} waiting to be accepted</span> : data.orders.ready ? `${data.orders.ready} ready to serve` : "All accepted", alert: data.orders.toAccept > 0 });
+  if (data.kitchen) tiles.push({ href: "/app/kitchen", label: "Kitchen", value: data.kitchen.new + data.kitchen.cooking, sub: data.kitchen.oldest ? `Oldest ticket ${sinceLabel(minsSince(now, data.kitchen.oldest))}` : "Nothing cooking", alert: !!data.kitchen.oldest && minsSince(now, data.kitchen.oldest) > 30 });
+  if (data.bookings) tiles.push({ href: "/app/reservations", label: "Bookings today", value: data.bookings.count, sub: data.bookings.toConfirm ? <span className="text-warn">{data.bookings.toConfirm} to confirm</span> : data.bookings.next ? `Next: ${data.bookings.next.name}, ${data.bookings.next.partySize} at ${new Date(data.bookings.next.startsAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : `${data.bookings.covers} guests`, alert: data.bookings.toConfirm > 0 });
+  if (data.deliveries) tiles.push({ href: "/app/deliveries", label: "Deliveries", value: data.deliveries.needDriver + data.deliveries.onTheWay, sub: data.deliveries.needDriver ? <span className="text-warn">{data.deliveries.needDriver} need a driver</span> : `${data.deliveries.onTheWay} on the way`, alert: data.deliveries.needDriver > 0 });
+  return (
+    <section aria-label="Today" className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+      {tiles.map((t) => (
+        <Link key={t.href} href={t.href} className={`rounded-[10px] bg-bg p-4 shadow-card ring-1 transition-colors hover:ring-line-strong ${t.alert ? "ring-warn/50" : "ring-line"}`}>
+          <p className="text-[13px] text-muted">{t.label}</p>
+          <p className="num mt-1 text-2xl font-semibold text-heading tabular-nums">{t.value}</p>
+          <p className="mt-0.5 truncate text-[13px] text-muted">{t.sub}</p>
+        </Link>
+      ))}
+    </section>
+  );
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
+
+export default function Home() {
+  const { me } = useMe();
+  const router = useRouter();
+  const { data } = useApi<Detail>(me?.restaurant ? "/restaurant" : null);
+
+  // The owner finishes setup once, right after signing up.
+  useEffect(() => {
+    if (me?.restaurant && !me.restaurant.onboarded && can(me, "settings.manage")) router.replace("/app/onboarding");
+  }, [me, router]);
+
+  if (!me) return <Skeleton className="h-9 w-64" />;
+  if (!me.restaurant)
+    return (
+      <>
+        <PageHeader title="No restaurant yet" />
+        <Empty title="You're not part of a restaurant" action={<Link href="/signup" className="text-sm font-medium text-brand hover:underline">Create a restaurant</Link>}>
+          Ask your manager for an invite link, or create your own restaurant.
+        </Empty>
+      </>
+    );
+
+  const r = me.restaurant;
+  const first = me.user.name.split(" ")[0];
+  const steps = data?.checklist.filter((c) => c.key !== "plan" || can(me, "billing.manage")) ?? [];
+  const left = steps.filter((s) => !s.done).length;
+  const trialDays = r.status === "trialing" ? daysUntil(r.trialEndsAt) : null;
+
+  return (
+    <div>
+      <PageHeader title={`${greeting()}, ${first}`} description={`${r.name} · ${me.role?.name}`} />
+      {r.onboarded && <Today cur={r.currency} />}
+      <div className="grid items-start gap-6 lg:grid-cols-[1fr_340px]">
+        <Card title="Get set up" description={data ? (left === 0 ? "All done. Your restaurant is ready for the next steps." : `${left} of ${steps.length} left`) : " "} flush>
+          {!data ? (
+            <div className="space-y-3 p-5"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/3" /></div>
+          ) : (
+            <ul>
+              {steps.map((s) => (
+                <li key={s.key} className="border-b border-line last:border-0">
+                  <Link href={s.href} className="flex h-14 items-center gap-3 px-5 hover:bg-subtle">
+                    <span className={`flex size-5 shrink-0 items-center justify-center rounded-full ${s.done ? "bg-brand text-brand-ink" : "ring-1 ring-inset ring-line-strong"}`}>
+                      {s.done && <IconCheck className="size-3" />}
+                    </span>
+                    <span className={`flex-1 text-sm ${s.done ? "text-muted line-through decoration-line-strong" : "font-medium text-heading"}`}>{s.label}</span>
+                    <IconArrowRight className="text-faint" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <div className="space-y-6">
+          <Card title="Plan" actions={can(me, "billing.manage") && <Link href="/app/billing" className="text-[13px] font-medium text-brand hover:underline">Manage</Link>}>
+            <div className="flex items-center gap-2">
+              <span className="text-base font-semibold text-heading">{r.plan.name}</span>
+              <Badge tone={STATUS[r.status]?.tone}>{STATUS[r.status]?.label}</Badge>
+            </div>
+            <p className="mt-1.5 text-[13px] text-muted">
+              {r.status === "trialing"
+                ? trialDays != null && trialDays > 0 ? `Your free trial ends in ${trialDays} day${trialDays === 1 ? "" : "s"}, on ${date(r.trialEndsAt)}.` : "Your free trial ends today."
+                : r.currentPeriodEnd ? `${CYCLE_LABEL[r.billingCycle ?? "monthly"]} plan, paid until ${date(r.currentPeriodEnd)}.` : ""}
+            </p>
+          </Card>
+          <Card title="Restaurant" actions={can(me, "settings.manage") && <Link href="/app/settings" className="text-[13px] font-medium text-brand hover:underline">Edit</Link>}>
+            <dl className="space-y-2.5 text-[13px]">
+              {[
+                ["Country", countryName(r.country)],
+                ["Currency", r.currency],
+                ["Time zone", r.timezone],
+                ["Phone", data?.restaurant.phone ?? "Not added"],
+              ].map(([k, v]) => (
+                <div key={k} className="flex justify-between gap-3"><dt className="text-muted">{k}</dt><dd className="truncate text-right text-heading">{v}</dd></div>
+              ))}
+            </dl>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

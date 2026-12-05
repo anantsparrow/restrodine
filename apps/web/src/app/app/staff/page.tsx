@@ -1,0 +1,218 @@
+"use client";
+import { useState } from "react";
+import { IconPlus } from "@/components/icons";
+import { useToast } from "@/components/toast";
+import { Badge, Banner, Button, Card, Dialog, Field, Input, Menu, PageHeader, Select, SkeletonRows, Switch } from "@/components/ui";
+import { api, useApi, useFormError } from "@/lib/client";
+import { ago, date } from "@/lib/format";
+
+interface Member { userId: string; name: string; email: string; roleId: string; role: string; isOwner: boolean; branchIds: string[] | null; disabled: boolean; joinedAt: string; lastLoginAt: string | null; isYou: boolean }
+interface Invite { id: string; name: string; email: string; role: string; expiresAt: string; expired: boolean }
+interface StaffData { members: Member[]; invites: Invite[]; limit: number | null; mailLive: boolean }
+interface Role { id: string; name: string; isOwner: boolean }
+interface Branch { id: string; name: string }
+
+export default function StaffPage() {
+  const { data, loading, reload } = useApi<StaffData>("/staff");
+  const roles = useApi<{ roles: Role[] }>("/roles");
+  const branches = useApi<{ branches: Branch[] }>("/branches");
+  const toast = useToast();
+  const [inviting, setInviting] = useState<{ name: string; email: string; roleId?: string } | null>(null);
+  const [editing, setEditing] = useState<Member | null>(null);
+
+  const assignable = (roles.data?.roles ?? []).filter((r) => !r.isOwner);
+  const branchList = branches.data?.branches ?? [];
+  const branchName = (ids: string[] | null) => (!ids || ids.length === 0 ? "All branches" : ids.map((id) => branchList.find((b) => b.id === id)?.name ?? "—").join(", "));
+  const used = (data?.members.length ?? 0) + (data?.invites.filter((i) => !i.expired).length ?? 0);
+  const full = data?.limit != null && used >= data.limit;
+
+  async function remove(m: Member) {
+    if (!window.confirm(`Remove ${m.name} from this restaurant? They lose access right away.`)) return;
+    try {
+      await api(`/staff/${m.userId}`, { method: "DELETE" });
+      toast(`${m.name} was removed`);
+      void reload();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    }
+  }
+  async function revoke(i: Invite) {
+    try {
+      await api(`/staff/invites/${i.id}`, { method: "DELETE" });
+      toast("Invite cancelled");
+      void reload();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    }
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="Staff"
+        description={data ? `${used}${data.limit != null ? ` of ${data.limit}` : ""} staff accounts in use` : "Everyone who can sign in to this restaurant."}
+        actions={<Button variant="primary" disabled={full} title={full ? "Your plan's staff limit is reached" : undefined} onClick={() => setInviting({ name: "", email: "" })}><IconPlus />Invite staff</Button>}
+      />
+      {full && <div className="mb-6"><Banner tone="warn">You&apos;ve reached your plan&apos;s limit of {data?.limit} staff accounts. Upgrade the plan or remove someone to invite more.</Banner></div>}
+
+      <Card flush>
+        <div className="overflow-x-auto">
+          <table className="data-table in-card">
+            <thead><tr><th>Name</th><th>Role</th><th>Branches</th><th>Last signed in</th><th className="w-10" /></tr></thead>
+            <tbody>
+              {loading && !data ? <SkeletonRows cols={5} rows={3} /> : data?.members.map((m) => (
+                <tr key={m.userId}>
+                  <td>
+                    <div className="font-medium text-heading">{m.name}{m.isYou && <span className="ml-1.5 font-normal text-muted">(you)</span>}</div>
+                    <div className="text-[13px] text-muted">{m.email}</div>
+                  </td>
+                  <td><span className="flex items-center gap-2">{m.role}{m.disabled && <Badge tone="bad">Disabled</Badge>}</span></td>
+                  <td className="text-muted">{branchName(m.branchIds)}</td>
+                  <td className="text-muted">{ago(m.lastLoginAt)}</td>
+                  <td className="r">
+                    {!m.isOwner && !m.isYou && (
+                      <Menu items={[{ label: "Edit access", onSelect: () => setEditing(m) }, { label: "Remove", danger: true, onSelect: () => void remove(m) }]} />
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {data && data.invites.length > 0 && (
+        <Card title="Pending invites" description="Links work for 7 days. Sending again makes a new link and stops the old one." flush className="mt-6">
+          <div className="overflow-x-auto">
+            <table className="data-table in-card">
+              <thead><tr><th>Name</th><th>Role</th><th>Expires</th><th className="w-10" /></tr></thead>
+              <tbody>
+                {data.invites.map((i) => (
+                  <tr key={i.id}>
+                    <td><div className="font-medium text-heading">{i.name}</div><div className="text-[13px] text-muted">{i.email}</div></td>
+                    <td>{i.role}</td>
+                    <td>{i.expired ? <Badge tone="warn">Expired</Badge> : <span className="text-muted">{date(i.expiresAt)}</span>}</td>
+                    <td className="r">
+                      <Menu items={[
+                        { label: "Send a new link", onSelect: () => setInviting({ name: i.name, email: i.email, roleId: assignable.find((r) => r.name === i.role)?.id }) },
+                        { label: "Cancel invite", danger: true, onSelect: () => void revoke(i) },
+                      ]} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {inviting && (
+        <InviteDialog initial={inviting} roles={assignable} branches={branchList} mailLive={!!data?.mailLive} onClose={() => setInviting(null)} onDone={() => void reload()} />
+      )}
+      {editing && (
+        <EditDialog member={editing} roles={assignable} branches={branchList} onClose={() => setEditing(null)} onDone={() => { setEditing(null); void reload(); toast("Access updated"); }} />
+      )}
+    </div>
+  );
+}
+
+function BranchPicker({ branches, value, onChange }: { branches: Branch[]; value: string[]; onChange: (v: string[]) => void }) {
+  if (branches.length < 2) return null;
+  return (
+    <Field id="branches" label="Branches" hint="Leave all unticked to give access to every branch.">
+      <div className="space-y-1.5 rounded-md p-3 ring-1 ring-inset ring-line">
+        {branches.map((b) => (
+          <label key={b.id} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 accent-[var(--brand)]" checked={value.includes(b.id)} onChange={(e) => onChange(e.target.checked ? [...value, b.id] : value.filter((x) => x !== b.id))} />
+            {b.name}
+          </label>
+        ))}
+      </div>
+    </Field>
+  );
+}
+
+function InviteDialog({ initial, roles, branches, mailLive, onClose, onDone }: { initial: { name: string; email: string; roleId?: string }; roles: Role[]; branches: Branch[]; mailLive: boolean; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ name: initial.name, email: initial.email, roleId: initial.roleId ?? roles.find((r) => r.name === "Waiter")?.id ?? roles[0]?.id ?? "" });
+  const [branchIds, setBranchIds] = useState<string[]>([]);
+  const [link, setLink] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const err = useFormError();
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    err.clear();
+    try {
+      const res = await api<{ link: string }>("/staff/invites", { method: "POST", body: { ...f, branchIds } });
+      setLink(res.link);
+      onDone();
+    } catch (e) {
+      err.set(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onClose={onClose} title={link ? "Invite ready" : "Invite staff"} footer={link ? <Button variant="primary" onClick={onClose}>Done</Button> : <><Button onClick={onClose}>Cancel</Button><Button variant="primary" type="submit" form="invite-form" busy={busy}>Create invite</Button></>}>
+      {link ? (
+        <div className="space-y-4">
+          <p className="text-sm text-muted">{mailLive ? `We emailed ${f.email}. You can also share this link yourself.` : `Email sending isn't set up yet, so share this link with ${f.name} yourself.`}</p>
+          <div className="flex gap-2">
+            <Input readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Invite link" />
+            <Button onClick={() => { void navigator.clipboard.writeText(link); toast("Link copied"); }}>Copy</Button>
+          </div>
+        </div>
+      ) : (
+        <form id="invite-form" onSubmit={submit} className="space-y-4">
+          {err.general && <Banner tone="bad">{err.general}</Banner>}
+          <Field id="name" label="Name" error={err.field("name")}><Input id="name" required autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field id="email" label="Email" error={err.field("email")}><Input id="email" type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+          <Field id="role" label="Role" error={err.field("roleId")}>
+            <Select id="role" value={f.roleId} onChange={(e) => setF({ ...f, roleId: e.target.value })}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
+          </Field>
+          <BranchPicker branches={branches} value={branchIds} onChange={setBranchIds} />
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+function EditDialog({ member, roles, branches, onClose, onDone }: { member: Member; roles: Role[]; branches: Branch[]; onClose: () => void; onDone: () => void }) {
+  const [roleId, setRoleId] = useState(member.roleId);
+  const [branchIds, setBranchIds] = useState<string[]>(member.branchIds ?? []);
+  const [disabled, setDisabled] = useState(member.disabled);
+  const [busy, setBusy] = useState(false);
+  const err = useFormError();
+
+  async function save() {
+    setBusy(true);
+    err.clear();
+    try {
+      await api(`/staff/${member.userId}`, { method: "PATCH", body: { roleId, branchIds, disabled } });
+      onDone();
+    } catch (e) {
+      err.set(e);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onClose={onClose} title={`Edit access for ${member.name}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} onClick={save}>Save</Button></>}>
+      <div className="space-y-4">
+        {(err.general || err.field("roleId")) && <Banner tone="bad">{err.general ?? err.field("roleId")}</Banner>}
+        <Field id="role" label="Role"><Select id="role" value={roleId} onChange={(e) => setRoleId(e.target.value)}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>
+        <BranchPicker branches={branches} value={branchIds} onChange={setBranchIds} />
+        <div className="flex items-center justify-between gap-4 rounded-md p-3 ring-1 ring-inset ring-line">
+          <div>
+            <p className="text-sm font-medium text-heading">Disable sign-in</p>
+            <p className="text-[13px] text-muted">Keeps their history but stops them signing in here.</p>
+          </div>
+          <Switch label="Disable sign-in" checked={disabled} onChange={setDisabled} />
+        </div>
+      </div>
+    </Dialog>
+  );
+}

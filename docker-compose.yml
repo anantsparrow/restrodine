@@ -1,0 +1,24 @@
+# Local infrastructure only. Ports are offset so they don't clash with other local projects.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: restrodine-postgres
+    environment:
+      POSTGRES_USER: restrodine
+      POSTGRES_PASSWORD: restrodine
+      POSTGRES_DB: restrodine
+    ports: ["${POSTGRES_PORT:-5546}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U restrodine -d restrodine"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    container_name: restrodine-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["${REDIS_PORT:-6392}:6379"]
+    volumes: [redisdata:/data]
+volumes:
+  pgdata:
+  redisdata:

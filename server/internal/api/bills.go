@@ -1,0 +1,1058 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ---------------------------------------------------------------- settings
+
+type taxRate struct {
+	Name   string `json:"name"`
+	RateBp int    `json:"rateBp"`
+}
+
+type billingSettings struct {
+	PricesIncludeTax     bool     `json:"pricesIncludeTax"`
+	ServiceChargeBp      int      `json:"serviceChargeBp"`
+	ServiceChargeTypes   []string `json:"serviceChargeTypes"`
+	ServiceChargeTaxable bool     `json:"serviceChargeTaxable"`
+	RoundTotal           bool     `json:"roundTotal"`
+	BillPrefix           string   `json:"billPrefix"`
+	FYStartMonth         int      `json:"fyStartMonth"`
+	BillHeader           string   `json:"billHeader"`
+	BillFooter           string   `json:"billFooter"`
+	RequireRegister      bool     `json:"requireRegister"`
+	UpiID                string   `json:"upiId"`
+}
+
+func loadBillingSettings(ctx context.Context, q dbtx, restaurantID string) (*billingSettings, error) {
+	b := &billingSettings{}
+	err := q.QueryRow(ctx, `SELECT prices_include_tax, service_charge_bp, service_charge_types, service_charge_taxable, round_total, bill_prefix, fy_start_month, bill_header, bill_footer, require_register, coalesce(upi_id,'')
+		FROM billing_settings WHERE restaurant_id=$1`, restaurantID).
+		Scan(&b.PricesIncludeTax, &b.ServiceChargeBp, &b.ServiceChargeTypes, &b.ServiceChargeTaxable, &b.RoundTotal, &b.BillPrefix, &b.FYStartMonth, &b.BillHeader, &b.BillFooter, &b.RequireRegister, &b.UpiID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Every restaurant gets a row at signup; this only covers a race with a brand-new one.
+		if _, err := q.Exec(ctx, `SELECT rd_seed_billing($1)`, restaurantID); err != nil {
+			return nil, err
+		}
+		return loadBillingSettings(ctx, q, restaurantID)
+	}
+	return b, err
+}
+
+// ---------------------------------------------------------------- the arithmetic
+
+// divRound divides and rounds half away from zero.
+func divRound(a, b int64) int64 {
+	if b == 0 {
+		return 0
+	}
+	if (a < 0) != (b < 0) {
+		return -((-a*2 + b) / (2 * b))
+	}
+	return (a*2 + b) / (2 * b)
+}
+
+type taxKey struct {
+	Name   string
+	RateBp int
+}
+
+type taxLine struct {
+	Name   string `json:"name"`
+	RateBp int    `json:"rateBp"`
+	Base   int64  `json:"base"`
+	Amount int64  `json:"amount"`
+}
+
+type billLine struct {
+	Gross int64
+	Taxes []taxRate
+}
+
+type billMath struct {
+	Subtotal, Discount, Service, Delivery, TaxTotal, Rounding, Total int64
+	Taxes                                                            []taxLine
+}
+
+// computeBill works out an order's bill from its live lines. Pure, so it can be tested on its own.
+//
+// Discount comes off first, spread over the lines by value. Service charge is a rate on the amount before tax.
+// With tax-inclusive prices the tax is taken out of each line; otherwise it is added on top.
+// A delivery fee is a flat charge on top, taxed at feeTaxes when the restaurant taxes it.
+func computeBill(lines []billLine, discountKind string, discountValue int64, serviceBp int, serviceTaxes []taxRate, inclusive, round bool, fee int64, feeTaxes []taxRate) billMath {
+	var m billMath
+	for _, l := range lines {
+		m.Subtotal += l.Gross
+	}
+	switch discountKind {
+	case "percent":
+		m.Discount = divRound(m.Subtotal*discountValue, 10000)
+	case "amount":
+		m.Discount = discountValue
+	}
+	m.Discount = max(0, min(m.Discount, m.Subtotal))
+
+	// Spread the discount; the largest line takes the remainder so the parts add up exactly.
+	after := make([]int64, len(lines))
+	var given int64
+	largest := -1
+	for i, l := range lines {
+		d := int64(0)
+		if m.Subtotal > 0 {
+			d = m.Discount * l.Gross / m.Subtotal
+		}
+		after[i] = l.Gross - d
+		given += d
+		if largest < 0 || l.Gross > lines[largest].Gross {
+			largest = i
+		}
+	}
+	if largest >= 0 {
+		after[largest] -= m.Discount - given
+	}
+
+	order := []taxKey{}
+	base := map[taxKey]int64{}
+	amount := map[taxKey]int64{}
+	add := func(k taxKey, b, a int64) {
+		if _, seen := base[k]; !seen {
+			order = append(order, k)
+		}
+		base[k] += b
+		amount[k] += a
+	}
+	var preTax int64
+	for i, l := range lines {
+		a := after[i]
+		total := 0
+		for _, t := range l.Taxes {
+			total += t.RateBp
+		}
+		if inclusive {
+			net := divRound(a*10000, int64(10000+total))
+			preTax += net
+			tax := a - net
+			var shared int64
+			for j, t := range l.Taxes {
+				part := int64(0)
+				if total > 0 {
+					part = tax * int64(t.RateBp) / int64(total)
+				}
+				if j == len(l.Taxes)-1 {
+					part = tax - shared
+				}
+				shared += part
+				add(taxKey{t.Name, t.RateBp}, net, part)
+			}
+		} else {
+			preTax += a
+			for _, t := range l.Taxes {
+				add(taxKey{t.Name, t.RateBp}, a, 0)
+			}
+		}
+	}
+	if !inclusive {
+		// Added tax is rounded once per tax line, not per dish.
+		for _, k := range order {
+			amount[k] = divRound(base[k]*int64(k.RateBp), 10000)
+		}
+	}
+	m.Service = divRound(preTax*int64(serviceBp), 10000)
+	var serviceTax int64
+	if m.Service > 0 {
+		for _, t := range serviceTaxes {
+			k := taxKey{t.Name, t.RateBp}
+			part := divRound(m.Service*int64(t.RateBp), 10000)
+			add(k, m.Service, part)
+			serviceTax += part
+		}
+	}
+	m.Delivery = max(0, fee)
+	if m.Delivery > 0 {
+		for _, t := range feeTaxes {
+			part := divRound(m.Delivery*int64(t.RateBp), 10000)
+			add(taxKey{t.Name, t.RateBp}, m.Delivery, part)
+			serviceTax += part
+		}
+	}
+	for _, k := range order {
+		if k.RateBp == 0 && amount[k] == 0 {
+			continue
+		}
+		m.Taxes = append(m.Taxes, taxLine{k.Name, k.RateBp, base[k], amount[k]})
+		m.TaxTotal += amount[k]
+	}
+	raw := m.Subtotal - m.Discount + m.Service + m.Delivery + serviceTax
+	if !inclusive {
+		raw = m.Subtotal - m.Discount + m.Service + m.Delivery + m.TaxTotal
+	}
+	if round {
+		m.Rounding = divRound(raw, 100)*100 - raw
+	}
+	m.Total = raw + m.Rounding
+	return m
+}
+
+// computeTotals rewrites an open order's bill from its lines, then its payment state.
+func computeTotals(ctx context.Context, q dbtx, orderID string) error {
+	var rid, typ, status string
+	var dk *string
+	var dv int64
+	if err := q.QueryRow(ctx, `SELECT restaurant_id, type, status, discount_kind, discount_value FROM orders WHERE id::text=$1`, orderID).Scan(&rid, &typ, &status, &dk, &dv); err != nil {
+		return err
+	}
+	if status == "completed" || status == "cancelled" {
+		return refreshPayment(ctx, q, orderID)
+	}
+	bs, err := loadBillingSettings(ctx, q, rid)
+	if err != nil {
+		return err
+	}
+	rows, err := q.Query(ctx, `SELECT line_total, taxes FROM order_items WHERE order_id::text=$1 AND voided_at IS NULL ORDER BY sort`, orderID)
+	if err != nil {
+		return err
+	}
+	lines := []billLine{}
+	for rows.Next() {
+		var l billLine
+		var raw []byte
+		if err := rows.Scan(&l.Gross, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		_ = json.Unmarshal(raw, &l.Taxes)
+		lines = append(lines, l)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	serviceBp := 0
+	if slices.Contains(bs.ServiceChargeTypes, typ) {
+		serviceBp = bs.ServiceChargeBp
+	}
+	var serviceTaxes []taxRate
+	if serviceBp > 0 && bs.ServiceChargeTaxable {
+		if serviceTaxes, err = defaultTaxes(ctx, q, rid); err != nil {
+			return err
+		}
+	}
+	kind := ""
+	if dk != nil {
+		kind = *dk
+	}
+	fee, feeTaxes, err := deliveryFee(ctx, q, rid, typ, lines)
+	if err != nil {
+		return err
+	}
+	m := computeBill(lines, kind, dv, serviceBp, serviceTaxes, bs.PricesIncludeTax, bs.RoundTotal, fee, feeTaxes)
+	if _, err := q.Exec(ctx, `UPDATE orders SET subtotal=$2, discount_amount=$3, service_charge=$4, tax_total=$5, tax_inclusive=$6, rounding=$7, total=$8, delivery_fee=$9, updated_at=now() WHERE id::text=$1`,
+		orderID, m.Subtotal, m.Discount, m.Service, m.TaxTotal, bs.PricesIncludeTax, m.Rounding, m.Total, m.Delivery); err != nil {
+		return err
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM order_taxes WHERE order_id::text=$1`, orderID); err != nil {
+		return err
+	}
+	for _, t := range m.Taxes {
+		if _, err := q.Exec(ctx, `INSERT INTO order_taxes (order_id, name, rate_bp, base, amount) VALUES ($1::uuid,$2,$3,$4,$5)`, orderID, t.Name, t.RateBp, t.Base, t.Amount); err != nil {
+			return err
+		}
+	}
+	return refreshPayment(ctx, q, orderID)
+}
+
+// deliveryFee is the restaurant's fee for a delivery order, waived once the items reach the free-delivery amount.
+func deliveryFee(ctx context.Context, q dbtx, restaurantID, typ string, lines []billLine) (int64, []taxRate, error) {
+	if typ != "delivery" {
+		return 0, nil, nil
+	}
+	var fee int64
+	var freeAbove *int64
+	var taxable bool
+	err := q.QueryRow(ctx, `SELECT fee, free_above, fee_taxable FROM delivery_settings WHERE restaurant_id=$1`, restaurantID).Scan(&fee, &freeAbove, &taxable)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	var items int64
+	for _, l := range lines {
+		items += l.Gross
+	}
+	if freeAbove != nil && items >= *freeAbove {
+		fee = 0
+	}
+	var taxes []taxRate
+	if fee > 0 && taxable {
+		if taxes, err = defaultTaxes(ctx, q, restaurantID); err != nil {
+			return 0, nil, err
+		}
+	}
+	return fee, taxes, nil
+}
+
+func defaultTaxes(ctx context.Context, q dbtx, restaurantID string) ([]taxRate, error) {
+	rows, err := q.Query(ctx, `SELECT tc.name, tc.rate_bp FROM tax_components tc JOIN tax_groups g ON g.id=tc.group_id WHERE g.restaurant_id=$1 AND g.is_default ORDER BY tc.sort`, restaurantID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (taxRate, error) {
+		var t taxRate
+		return t, r.Scan(&t.Name, &t.RateBp)
+	})
+}
+
+// refreshPayment sets what has been paid and the payment state from the payments on record.
+func refreshPayment(ctx context.Context, q dbtx, orderID string) error {
+	var total, paid int64
+	var cur string
+	var refunds, methods int
+	var method *string
+	if err := q.QueryRow(ctx, `SELECT o.total, o.payment_status,
+			coalesce((SELECT sum(amount) FROM order_payments WHERE order_id=o.id AND voided_at IS NULL),0),
+			(SELECT count(*) FROM order_payments WHERE order_id=o.id AND voided_at IS NULL AND kind='refund'),
+			(SELECT count(DISTINCT method) FROM order_payments WHERE order_id=o.id AND voided_at IS NULL AND kind='payment'),
+			(SELECT max(method) FROM order_payments WHERE order_id=o.id AND voided_at IS NULL AND kind='payment')
+		FROM orders o WHERE o.id::text=$1`, orderID).Scan(&total, &cur, &paid, &refunds, &methods, &method); err != nil {
+		return err
+	}
+	next := "unpaid"
+	switch {
+	case refunds > 0 && paid < total:
+		next = "refunded"
+	case total > 0 && paid >= total:
+		next = "paid"
+	case paid > 0:
+		next = "partial"
+	case cur == "pending":
+		next = "pending"
+	}
+	if methods > 1 {
+		split := "split"
+		method = &split
+	}
+	if _, err := q.Exec(ctx, `UPDATE orders SET paid_amount=$2, payment_status=$3, payment_method=$4, awaiting_payment = CASE WHEN $3='paid' THEN false ELSE awaiting_payment END WHERE id::text=$1`,
+		orderID, paid, next, method); err != nil {
+		return err
+	}
+	if next == "paid" && cur != "paid" {
+		_, err := assignBill(ctx, q, orderID)
+		return err
+	}
+	return nil
+}
+
+// assignBill gives the order its bill number, once. Numbers run without gaps within a financial year.
+func assignBill(ctx context.Context, q dbtx, orderID string) (string, error) {
+	var rid, tz string
+	var existing *string
+	if err := q.QueryRow(ctx, `SELECT o.restaurant_id, re.timezone, o.bill_no FROM orders o JOIN restaurants re ON re.id=o.restaurant_id WHERE o.id::text=$1 FOR UPDATE OF o`, orderID).Scan(&rid, &tz, &existing); err != nil {
+		return "", err
+	}
+	if existing != nil {
+		return *existing, nil
+	}
+	bs, err := loadBillingSettings(ctx, q, rid)
+	if err != nil {
+		return "", err
+	}
+	series := billSeries(localNow(tz), bs.FYStartMonth)
+	var n int
+	if err := q.QueryRow(ctx, `INSERT INTO bill_counters (restaurant_id, series, n) VALUES ($1,$2,1) ON CONFLICT (restaurant_id, series) DO UPDATE SET n = bill_counters.n + 1 RETURNING n`, rid, series).Scan(&n); err != nil {
+		return "", err
+	}
+	no := fmt.Sprintf("%s%s/%05d", bs.BillPrefix, series, n)
+	_, err = q.Exec(ctx, `UPDATE orders SET bill_no=$2, billed_at=now() WHERE id::text=$1`, orderID, no)
+	return no, err
+}
+
+// billSeries names the financial year: "25-26" when it starts in April, "2026" when it starts in January.
+func billSeries(now time.Time, startMonth int) string {
+	y := now.Year()
+	if startMonth <= 1 {
+		return fmt.Sprint(y)
+	}
+	if int(now.Month()) < startMonth {
+		y--
+	}
+	return fmt.Sprintf("%02d-%02d", y%100, (y+1)%100)
+}
+
+// ---------------------------------------------------------------- reading a bill
+
+type paymentOut struct {
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"`
+	Method     string    `json:"method"`
+	Amount     int64     `json:"amount"`
+	Tendered   *int64    `json:"tendered"`
+	Reference  *string   `json:"reference"`
+	Reason     *string   `json:"reason"`
+	Voided     bool      `json:"voided"`
+	VoidReason *string   `json:"voidReason"`
+	By         *string   `json:"by"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+type billOut struct {
+	BillNo         *string      `json:"billNo"`
+	BilledAt       *time.Time   `json:"billedAt"`
+	Subtotal       int64        `json:"subtotal"`
+	DiscountKind   *string      `json:"discountKind"`
+	DiscountValue  int64        `json:"discountValue"`
+	DiscountAmount int64        `json:"discountAmount"`
+	DiscountReason *string      `json:"discountReason"`
+	ServiceCharge  int64        `json:"serviceCharge"`
+	ServiceBp      int          `json:"serviceBp"`
+	DeliveryFee    int64        `json:"deliveryFee"`
+	TaxInclusive   bool         `json:"taxInclusive"`
+	Taxes          []taxLine    `json:"taxes"`
+	TaxTotal       int64        `json:"taxTotal"`
+	Rounding       int64        `json:"rounding"`
+	Total          int64        `json:"total"`
+	Paid           int64        `json:"paid"`
+	Balance        int64        `json:"balance"`
+	Payments       []paymentOut `json:"payments"`
+	Loyalty        *billLoyalty `json:"loyalty"` // set when the guest on the order can pay with points
+}
+
+// billLoyalty is what the payment screen needs to offer points: how many the guest has and how many this bill can take now.
+type billLoyalty struct {
+	Customer   string `json:"customer"`
+	Points     int    `json:"points"`
+	PointValue int64  `json:"pointValue"`
+	MinRedeem  int    `json:"minRedeem"`
+	MaxPoints  int    `json:"maxPoints"`
+}
+
+func loadBill(ctx context.Context, q dbtx, orderID string) (*billOut, error) {
+	b := &billOut{Taxes: []taxLine{}, Payments: []paymentOut{}}
+	var rid, typ string
+	if err := q.QueryRow(ctx, `SELECT restaurant_id, type, bill_no, billed_at, subtotal, discount_kind, discount_value, discount_amount, discount_reason, service_charge, tax_inclusive, tax_total, rounding, total, paid_amount, delivery_fee
+		FROM orders WHERE id::text=$1`, orderID).Scan(&rid, &typ, &b.BillNo, &b.BilledAt, &b.Subtotal, &b.DiscountKind, &b.DiscountValue, &b.DiscountAmount, &b.DiscountReason,
+		&b.ServiceCharge, &b.TaxInclusive, &b.TaxTotal, &b.Rounding, &b.Total, &b.Paid, &b.DeliveryFee); err != nil {
+		return nil, err
+	}
+	b.Balance = b.Total - b.Paid
+	if b.ServiceCharge > 0 {
+		_ = q.QueryRow(ctx, `SELECT service_charge_bp FROM billing_settings WHERE restaurant_id=$1`, rid).Scan(&b.ServiceBp)
+	}
+	rows, err := q.Query(ctx, `SELECT name, rate_bp, base, amount FROM order_taxes WHERE order_id::text=$1 ORDER BY rate_bp DESC, name`, orderID)
+	if err != nil {
+		return nil, err
+	}
+	if b.Taxes, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (taxLine, error) {
+		var t taxLine
+		return t, r.Scan(&t.Name, &t.RateBp, &t.Base, &t.Amount)
+	}); err != nil {
+		return nil, err
+	}
+	rows, err = q.Query(ctx, `SELECT p.id, p.kind, p.method, p.amount, p.tendered, p.reference, p.reason, p.voided_at IS NOT NULL, p.void_reason, u.name, p.created_at
+		FROM order_payments p LEFT JOIN users u ON u.id=p.created_by WHERE p.order_id::text=$1 ORDER BY p.created_at`, orderID)
+	if err != nil {
+		return nil, err
+	}
+	b.Payments, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (paymentOut, error) {
+		var p paymentOut
+		return p, r.Scan(&p.ID, &p.Kind, &p.Method, &p.Amount, &p.Tendered, &p.Reference, &p.Reason, &p.Voided, &p.VoidReason, &p.By, &p.CreatedAt)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if b.Loyalty, err = billPoints(ctx, q, rid, orderID, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// billPoints works out whether the order's guest can pay with points, using the same limits planRedemption enforces.
+func billPoints(ctx context.Context, q dbtx, rid, orderID string, b *billOut) (*billLoyalty, error) {
+	if b.Balance <= 0 {
+		return nil, nil
+	}
+	var on bool
+	if err := q.QueryRow(ctx, `SELECT rd_has_feature($1,'loyalty')`, rid).Scan(&on); err != nil || !on {
+		return nil, err
+	}
+	ls, err := loadLoyalty(ctx, q, rid)
+	if err != nil || !ls.Enabled || ls.PointValue <= 0 {
+		return nil, err
+	}
+	var name *string
+	var have int
+	err = q.QueryRow(ctx, `SELECT c.name, c.points FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id::text=$1 AND c.erased_at IS NULL`, orderID).Scan(&name, &have)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var already int64
+	for _, p := range b.Payments {
+		if p.Method == "points" && p.Kind == "payment" && !p.Voided {
+			already += p.Amount
+		}
+	}
+	room := min(b.Balance, b.Total*int64(ls.MaxRedeemBp)/10000-already)
+	most := min(int64(have), max(room, 0)/ls.PointValue)
+	out := &billLoyalty{Points: have, PointValue: ls.PointValue, MinRedeem: ls.MinRedeem, MaxPoints: int(most)}
+	if name != nil {
+		out.Customer = *name
+	}
+	if out.MaxPoints < ls.MinRedeem {
+		out.MaxPoints = 0
+	}
+	return out, nil
+}
+
+// printBill gives the order a bill number if it has none, and returns everything a printed bill shows.
+func (s *Server) printBill(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	ctx := r.Context()
+	id := r.PathValue("id")
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	_, status, _, err := s.orderInTenant(ctx, tx, t, id, true)
+	if err != nil {
+		return err
+	}
+	if status == "cancelled" {
+		return Err(409, "cancelled", "A cancelled order has no bill.")
+	}
+	if _, err := assignBill(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	out, err := s.billDocument(ctx, t.RestaurantID, id)
+	if err != nil {
+		return err
+	}
+	u := userOf(r)
+	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "bill.printed", map[string]any{"orderId": id})
+	return ok(w, out)
+}
+
+func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string) (map[string]any, error) {
+	bill, err := loadBill(ctx, s.DB, orderID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.orderItems(ctx, orderID, false)
+	if err != nil {
+		return nil, err
+	}
+	bs, err := loadBillingSettings(ctx, s.DB, restaurantID)
+	if err != nil {
+		return nil, err
+	}
+	var o struct {
+		Number                          int
+		Type, Status                    string
+		Table, Customer, Phone, Cashier *string
+		Address, Landmark, Driver       *string
+		CreatedAt                       time.Time
+	}
+	var re struct {
+		Name                         string
+		Address, Phone, TaxID, Email *string
+		Branch                       string
+		BranchAddress, BranchPhone   *string
+		Currency, Country, Timezone  string
+	}
+	if err := s.DB.QueryRow(ctx, `SELECT o.number, o.type, o.status, o.table_name, o.customer_name, o.customer_phone, u.name, o.created_at,
+			o.delivery_address, o.delivery_landmark, (SELECT d.name FROM drivers d WHERE d.id=o.driver_id), re.name, re.address, re.phone, re.tax_id, re.email, b.name, b.address, b.phone, re.currency, re.country, re.timezone
+		FROM orders o JOIN restaurants re ON re.id=o.restaurant_id JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.created_by
+		WHERE o.id::text=$1`, orderID).Scan(&o.Number, &o.Type, &o.Status, &o.Table, &o.Customer, &o.Phone, &o.Cashier, &o.CreatedAt,
+		&o.Address, &o.Landmark, &o.Driver, &re.Name, &re.Address, &re.Phone, &re.TaxID, &re.Email, &re.Branch, &re.BranchAddress, &re.BranchPhone, &re.Currency, &re.Country, &re.Timezone); err != nil {
+		return nil, err
+	}
+	address := re.BranchAddress
+	if address == nil {
+		address = re.Address
+	}
+	phone := re.BranchPhone
+	if phone == nil {
+		phone = re.Phone
+	}
+	return map[string]any{
+		"restaurant": map[string]any{"name": re.Name, "branch": re.Branch, "address": address, "phone": phone, "taxId": re.TaxID, "country": re.Country, "timezone": re.Timezone},
+		"order": map[string]any{"number": o.Number, "type": o.Type, "status": o.Status, "table": o.Table, "customerName": o.Customer, "customerPhone": o.Phone, "cashier": o.Cashier, "createdAt": o.CreatedAt,
+			"deliveryAddress": o.Address, "deliveryLandmark": o.Landmark, "driver": o.Driver},
+		"items": items, "bill": bill, "currency": re.Currency,
+		"header": bs.BillHeader, "footer": bs.BillFooter,
+	}, nil
+}
+
+// ---------------------------------------------------------------- discounts
+
+func (s *Server) setDiscount(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	u := userOf(r)
+	ctx := r.Context()
+	id := r.PathValue("id")
+	var b struct {
+		Kind   string `json:"kind"` // "", percent, amount
+		Value  int64  `json:"value"`
+		Reason string `json:"reason"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	reason := strings.TrimSpace(b.Reason)
+	switch b.Kind {
+	case "":
+	case "percent":
+		if b.Value <= 0 || b.Value > 10000 {
+			return invalid("value", "Enter a percentage from 0.01 to 100.")
+		}
+	case "amount":
+		if b.Value <= 0 {
+			return invalid("value", "Enter an amount.")
+		}
+	default:
+		return invalid("kind", "Choose a percentage or an amount.")
+	}
+	if b.Kind != "" && reason == "" {
+		return invalid("reason", "Say why. Discounts show on the day's report.")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	branch, status, _, err := s.orderInTenant(ctx, tx, t, id, true)
+	if err != nil {
+		return err
+	}
+	if status == "completed" || status == "cancelled" {
+		return Err(409, "closed", "This order is closed.")
+	}
+	var paid, subtotal int64
+	if err := tx.QueryRow(ctx, `SELECT paid_amount, subtotal FROM orders WHERE id::text=$1`, id).Scan(&paid, &subtotal); err != nil {
+		return err
+	}
+	if paid > 0 {
+		return Err(409, "has_payments", "Give discounts before taking payment. Void the payment first to change the bill.")
+	}
+	if b.Kind == "amount" && b.Value > subtotal {
+		return invalid("value", "The discount can't be more than the order.")
+	}
+	var kind *string
+	if b.Kind != "" {
+		kind = &b.Kind
+	} else {
+		b.Value, reason = 0, ""
+	}
+	if _, err := tx.Exec(ctx, `UPDATE orders SET discount_kind=$2, discount_value=$3, discount_reason=$4, discount_by=$5 WHERE id::text=$1`, id, kind, b.Value, nullable(truncate(reason, 200)), u.ID); err != nil {
+		return err
+	}
+	if err := computeTotals(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "order.discount", map[string]any{"orderId": id, "kind": b.Kind, "value": b.Value, "reason": reason})
+	s.notify(ctx, Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: id})
+	return s.respondBill(w, ctx, id)
+}
+
+func (s *Server) respondBill(w http.ResponseWriter, ctx context.Context, id string) error {
+	bill, err := loadBill(ctx, s.DB, id)
+	if err != nil {
+		return err
+	}
+	return ok(w, map[string]any{"bill": bill})
+}
+
+// ---------------------------------------------------------------- payments and refunds
+
+var payMethods = []string{"cash", "card", "upi", "other"}
+
+// openSession is the branch's open cash register, if there is one.
+func openSession(ctx context.Context, q dbtx, branchID string, terminal *string) (*string, error) {
+	var id string
+	err := q.QueryRow(ctx, `SELECT id FROM register_sessions WHERE branch_id=$1 AND terminal_id IS NOT DISTINCT FROM $2::uuid AND closed_at IS NULL`, branchID, terminal).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+// needsRegister: cash can only change hands with the drawer open, when the restaurant works that way.
+func (s *Server) needsRegister(ctx context.Context, q dbtx, t *Tenant, method string, session *string) error {
+	if method != "cash" || session != nil || !t.Has("cash_register") {
+		return nil
+	}
+	bs, err := loadBillingSettings(ctx, q, t.RestaurantID)
+	if err != nil {
+		return err
+	}
+	if bs.RequireRegister {
+		return Err(409, "register_closed", "Open the cash register before taking cash.")
+	}
+	return nil
+}
+
+type paymentIn struct {
+	Method    string `json:"method"`
+	Amount    int64  `json:"amount"`   // 0: the whole balance
+	Tendered  int64  `json:"tendered"` // cash handed over
+	Reference string `json:"reference"`
+	Points    int    `json:"points"`     // method points: how many to use
+	Terminal  string `json:"terminalId"` // the POS terminal taking it, when there are several
+}
+
+func (s *Server) takePayment(ctx context.Context, t *Tenant, u *User, id string, in paymentIn) (*billOut, int64, string, error) {
+	if !slices.Contains(payMethods, in.Method) && in.Method != "points" {
+		return nil, 0, "", invalid("method", "Choose how they paid.")
+	}
+	if in.Method == "points" && !t.Has("loyalty") {
+		return nil, 0, "", Err(403, "feature", "Loyalty points aren't on your plan.")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	defer tx.Rollback(ctx)
+	branch, change, err := s.payOrder(ctx, tx, t, u, id, in)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, 0, "", err
+	}
+	bill, err := loadBill(ctx, s.DB, id)
+	return bill, change, branch, err
+}
+
+// payOrder records one payment on an order inside the caller's transaction and returns the branch and change due.
+func (s *Server) payOrder(ctx context.Context, tx pgx.Tx, t *Tenant, u *User, id string, in paymentIn) (string, int64, error) {
+	branch, status, _, err := s.orderInTenant(ctx, tx, t, id, true)
+	if err != nil {
+		return "", 0, err
+	}
+	if status == "cancelled" {
+		return "", 0, Err(409, "cancelled", "This order is cancelled.")
+	}
+	var total, paid int64
+	if err := tx.QueryRow(ctx, `SELECT total, paid_amount FROM orders WHERE id::text=$1`, id).Scan(&total, &paid); err != nil {
+		return "", 0, err
+	}
+	balance := total - paid
+	if balance <= 0 {
+		return "", 0, Err(409, "paid", "This order is already paid.")
+	}
+	amount := in.Amount
+	if amount == 0 {
+		amount = balance
+	}
+	var redeem *redemption
+	if in.Method == "points" {
+		if redeem, err = planRedemption(ctx, tx, t.RestaurantID, id, in.Points, total, balance); err != nil {
+			return "", 0, err
+		}
+		amount = redeem.amount
+	}
+	if amount < 0 || amount > balance {
+		return "", 0, invalid("amount", "Enter up to the amount still due.")
+	}
+	var tendered *int64
+	var change int64
+	if in.Method == "cash" && in.Tendered > 0 {
+		if in.Tendered < amount {
+			return "", 0, invalid("tendered", "That's less than the amount being paid.")
+		}
+		tendered = &in.Tendered
+		change = in.Tendered - amount
+	}
+	terminal, err := s.terminalFor(ctx, tx, t, branch, in.Terminal)
+	if err != nil {
+		return "", 0, err
+	}
+	session, err := openSession(ctx, tx, branch, terminal)
+	if err != nil {
+		return "", 0, err
+	}
+	if err := s.needsRegister(ctx, tx, t, in.Method, session); err != nil {
+		return "", 0, err
+	}
+	var paymentID string
+	if err := tx.QueryRow(ctx, `INSERT INTO order_payments (restaurant_id, branch_id, order_id, session_id, kind, method, amount, tendered, reference, created_by, terminal_id) VALUES ($1,$2,$3::uuid,$4,'payment',$5,$6,$7,$8,$9,$10) RETURNING id`,
+		t.RestaurantID, branch, id, session, in.Method, amount, tendered, nullable(truncate(strings.TrimSpace(in.Reference), 80)), u.ID, terminal).Scan(&paymentID); err != nil {
+		return "", 0, err
+	}
+	if redeem != nil {
+		if err := redeem.book(ctx, tx, t.RestaurantID, id, paymentID, u.ID); err != nil {
+			return "", 0, err
+		}
+	}
+	if err := refreshPayment(ctx, tx, id); err != nil {
+		return "", 0, err
+	}
+	return branch, change, nil
+}
+
+func (s *Server) addPayment(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	u := userOf(r)
+	var in paymentIn
+	if err := decode(r, &in); err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	bill, change, branch, err := s.takePayment(r.Context(), t, u, id, in)
+	if err != nil {
+		return err
+	}
+	s.audit(r.Context(), &t.RestaurantID, &u.ID, clientIP(r), "order.payment", map[string]any{"orderId": id, "method": in.Method, "amount": in.Amount})
+	s.notify(r.Context(), Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: id})
+	return ok(w, map[string]any{"bill": bill, "change": change})
+}
+
+// markPaid settles the whole balance in one method. Kept for simple flows; addPayment does splits.
+func (s *Server) markPaid(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	u := userOf(r)
+	var b struct{ Method string }
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	bill, _, branch, err := s.takePayment(r.Context(), t, u, id, paymentIn{Method: b.Method})
+	if err != nil {
+		return err
+	}
+	s.audit(r.Context(), &t.RestaurantID, &u.ID, clientIP(r), "order.paid", map[string]any{"orderId": id, "method": b.Method})
+	s.notify(r.Context(), Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: id})
+	return ok(w, map[string]any{"ok": true, "bill": bill})
+}
+
+// voidPayment takes back a payment entered by mistake, while its register shift is still open.
+func (s *Server) voidPayment(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	u := userOf(r)
+	ctx := r.Context()
+	var b struct{ Reason string }
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	reason := strings.TrimSpace(b.Reason)
+	if reason == "" {
+		return invalid("reason", "Say why the payment is being voided.")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var orderID, method string
+	var voided, closedShift bool
+	if err := tx.QueryRow(ctx, `SELECT p.order_id, p.method, p.voided_at IS NOT NULL, coalesce(rs.closed_at IS NOT NULL, false) FROM order_payments p LEFT JOIN register_sessions rs ON rs.id=p.session_id
+		WHERE p.id::text=$1 AND p.restaurant_id=$2`, r.PathValue("id"), t.RestaurantID).Scan(&orderID, &method, &voided, &closedShift); err != nil {
+		return notFound("That payment")
+	}
+	branch, status, _, err := s.orderInTenant(ctx, tx, t, orderID, true)
+	if err != nil {
+		return err
+	}
+	switch {
+	case voided:
+		return Err(409, "voided", "This payment is already voided.")
+	case status == "completed":
+		return Err(409, "closed", "The order is closed. Give a refund instead.")
+	case closedShift:
+		return Err(409, "shift_closed", "That register shift is closed. Give a refund instead.")
+	}
+	if _, err := tx.Exec(ctx, `UPDATE order_payments SET voided_at=now(), voided_by=$2, void_reason=$3 WHERE id::text=$1`, r.PathValue("id"), u.ID, truncate(reason, 200)); err != nil {
+		return err
+	}
+	if method == "points" {
+		if err := returnRedeemed(ctx, tx, r.PathValue("id"), u.ID); err != nil {
+			return err
+		}
+	}
+	if err := refreshPayment(ctx, tx, orderID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "payment.voided", map[string]any{"orderId": orderID, "paymentId": r.PathValue("id"), "reason": reason})
+	s.notify(ctx, Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: orderID})
+	return s.respondBill(w, ctx, orderID)
+}
+
+func (s *Server) refund(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	u := userOf(r)
+	ctx := r.Context()
+	id := r.PathValue("id")
+	var b struct {
+		Amount int64  `json:"amount"`
+		Method string `json:"method"`
+		Reason string `json:"reason"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	reason := strings.TrimSpace(b.Reason)
+	if !slices.Contains(payMethods, b.Method) && b.Method != "online" {
+		return invalid("method", "Choose how the money goes back.")
+	}
+	terminalIn := r.URL.Query().Get("terminalId")
+	if reason == "" {
+		return invalid("reason", "Say why. Refunds show on the day's report.")
+	}
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	branch, _, _, err := s.orderInTenant(ctx, tx, t, id, true)
+	if err != nil {
+		return err
+	}
+	var paid int64
+	if err := tx.QueryRow(ctx, `SELECT paid_amount FROM orders WHERE id::text=$1`, id).Scan(&paid); err != nil {
+		return err
+	}
+	if b.Amount <= 0 || b.Amount > paid {
+		return invalid("amount", fmt.Sprintf("Enter an amount up to what was paid (%d).", paid))
+	}
+	terminal, err := s.terminalFor(ctx, tx, t, branch, terminalIn)
+	if err != nil {
+		return err
+	}
+	session, err := openSession(ctx, tx, branch, terminal)
+	if err != nil {
+		return err
+	}
+	if err := s.needsRegister(ctx, tx, t, b.Method, session); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO order_payments (restaurant_id, branch_id, order_id, session_id, kind, method, amount, reason, created_by, terminal_id) VALUES ($1,$2,$3::uuid,$4,'refund',$5,$6,$7,$8,$9)`,
+		t.RestaurantID, branch, id, session, b.Method, -b.Amount, truncate(reason, 200), u.ID, terminal); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `SELECT rd_loyalty_refund($1::uuid)`, id); err != nil {
+		return err
+	}
+	if err := refreshPayment(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "order.refund", map[string]any{"orderId": id, "amount": b.Amount, "method": b.Method, "reason": reason})
+	s.notify(ctx, Event{RestaurantID: t.RestaurantID, BranchID: branch, Kind: "order", ID: id})
+	return s.respondBill(w, ctx, id)
+}
+
+// ---------------------------------------------------------------- guest quote
+
+// itemTaxes is what an item is taxed at now: its group, or the restaurant's default group.
+func itemTaxes(ctx context.Context, q dbtx, restaurantID, itemID string) ([]taxRate, error) {
+	rows, err := q.Query(ctx, `SELECT tc.name, tc.rate_bp FROM tax_components tc
+		WHERE tc.group_id = coalesce((SELECT tax_group_id FROM menu_items WHERE id::text=$2 AND restaurant_id=$1),
+			(SELECT id FROM tax_groups WHERE restaurant_id=$1 AND is_default)) ORDER BY tc.sort`, restaurantID, itemID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (taxRate, error) {
+		var t taxRate
+		return t, r.Scan(&t.Name, &t.RateBp)
+	})
+}
+
+// guestQuote prices a guest's cart the way the order will be billed, so the amount they pay matches.
+func (s *Server) guestQuote(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	if err := s.rateLimit("quote:"+clientIP(r), 120, 10*time.Minute); err != nil {
+		return err
+	}
+	var b struct {
+		Table    string     `json:"table"`
+		Items    []cartLine `json:"items"`
+		Delivery bool       `json:"delivery"`
+		EatHere  bool       `json:"eatHere"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	var g *guestPlace
+	var err error
+	if token := r.PathValue("token"); token != "" {
+		g, err = s.findKiosk(ctx, token)
+	} else {
+		g, err = s.findPlace(ctx, r.PathValue("slug"), b.Table)
+	}
+	if err != nil {
+		return err
+	}
+	lines, _, err := s.priceCart(ctx, g, b.Items)
+	if err != nil {
+		return err
+	}
+	bs, err := loadBillingSettings(ctx, s.DB, g.RestaurantID)
+	if err != nil {
+		return err
+	}
+	cache := map[string][]taxRate{}
+	bl := make([]billLine, 0, len(lines))
+	for _, l := range lines {
+		tx, seen := cache[l.ItemID]
+		if !seen {
+			if tx, err = itemTaxes(ctx, s.DB, g.RestaurantID, l.ItemID); err != nil {
+				return err
+			}
+			cache[l.ItemID] = tx
+		}
+		bl = append(bl, billLine{Gross: l.Total, Taxes: tx})
+	}
+	typ := "takeaway"
+	if g.TableID != nil || (g.Kiosk != nil && g.Kiosk.DineIn && b.EatHere) {
+		typ = "dine_in"
+	} else if b.Delivery && g.Kiosk == nil {
+		typ = "delivery"
+	}
+	serviceBp := 0
+	if slices.Contains(bs.ServiceChargeTypes, typ) {
+		serviceBp = bs.ServiceChargeBp
+	}
+	var serviceTaxes []taxRate
+	if serviceBp > 0 && bs.ServiceChargeTaxable {
+		if serviceTaxes, err = defaultTaxes(ctx, s.DB, g.RestaurantID); err != nil {
+			return err
+		}
+	}
+	fee, feeTaxes, err := deliveryFee(ctx, s.DB, g.RestaurantID, typ, bl)
+	if err != nil {
+		return err
+	}
+	m := computeBill(bl, "", 0, serviceBp, serviceTaxes, bs.PricesIncludeTax, bs.RoundTotal, fee, feeTaxes)
+	if m.Taxes == nil {
+		m.Taxes = []taxLine{}
+	}
+	return ok(w, map[string]any{"subtotal": m.Subtotal, "serviceCharge": m.Service, "deliveryFee": m.Delivery, "serviceBp": serviceBp, "taxes": m.Taxes, "taxTotal": m.TaxTotal,
+		"taxInclusive": bs.PricesIncludeTax, "rounding": m.Rounding, "total": m.Total})
+}

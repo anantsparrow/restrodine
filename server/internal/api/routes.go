@@ -1,0 +1,296 @@
+package api
+
+import "net/http"
+
+func (s *Server) Routes() http.Handler {
+	m := http.NewServeMux()
+	h := func(pattern string, fn handler) { m.HandleFunc(pattern, s.wrap(fn)) }
+	user := func(pattern string, fn handler) { h(pattern, s.requireUser(fn)) }
+	admin := func(pattern string, fn handler) { h(pattern, s.requireSuperadmin(fn)) }
+	// tenant routes: perm is the role permission needed ("" = any member), feature the plan feature ("" = none).
+	tenant := func(pattern, perm, feature string, fn handler) {
+		h(pattern, s.requireTenant(tenantOpts{perm: perm, feature: feature}, fn))
+	}
+	// Reachable even after the subscription has ended, so the restaurant can pay and keep its details right.
+	unlocked := func(pattern, perm string, fn handler) {
+		h(pattern, s.requireTenant(tenantOpts{perm: perm, allowLock: true}, fn))
+	}
+
+	h("GET /healthz", func(w http.ResponseWriter, r *http.Request) error {
+		if err := s.DB.Ping(r.Context()); err != nil {
+			return Err(503, "db_down", "Database unreachable.")
+		}
+		return ok(w, map[string]any{"ok": true})
+	})
+
+	// Public
+	h("GET /public/config", s.publicConfig)
+	h("GET /public/plans", s.handlePublicPlans)
+	h("POST /auth/signup", s.signup)
+	h("POST /auth/login", s.login)
+	h("POST /auth/logout", s.logout)
+	h("POST /auth/forgot", s.forgotPassword)
+	h("POST /auth/reset", s.resetPassword)
+	h("GET /invites/{token}", s.getInvite)
+	h("POST /invites/{token}/accept", s.acceptInvite)
+	h("POST /webhooks/stripe", s.stripeWebhook)
+	h("POST /webhooks/razorpay", s.razorpayWebhook)
+
+	// Signed in
+	user("GET /me", s.me)
+	user("PATCH /me", s.updateMe)
+	user("POST /me/password", s.changePassword)
+	user("POST /me/restaurant", s.switchRestaurant)
+
+	// Restaurant workspace
+	unlocked("GET /restaurant", "", s.getRestaurant)
+	unlocked("PATCH /restaurant", "settings.manage", s.updateRestaurant)
+	tenant("POST /restaurant/onboarding", "settings.manage", "", s.completeOnboarding)
+
+	tenant("GET /branches", "", "", s.listBranches)
+	tenant("POST /branches", "branches.manage", "", s.createBranch)
+	tenant("PATCH /branches/{id}", "branches.manage", "", s.updateBranch)
+	tenant("DELETE /branches/{id}", "branches.manage", "", s.deleteBranch)
+
+	tenant("GET /roles", "staff.manage", "", s.listRoles)
+	tenant("POST /roles", "staff.manage", "", s.createRole)
+	tenant("PATCH /roles/{id}", "staff.manage", "", s.updateRole)
+	tenant("DELETE /roles/{id}", "staff.manage", "", s.deleteRole)
+
+	tenant("GET /staff", "staff.manage", "", s.listStaff)
+	tenant("POST /staff/invites", "staff.manage", "", s.createInvite)
+	tenant("DELETE /staff/invites/{id}", "staff.manage", "", s.revokeInvite)
+	tenant("PATCH /staff/{userId}", "staff.manage", "", s.updateMember)
+	tenant("DELETE /staff/{userId}", "staff.manage", "", s.removeMember)
+
+	unlocked("GET /billing", "billing.manage", s.getBilling)
+	unlocked("POST /billing/checkout", "billing.manage", s.checkout)
+	unlocked("GET /billing/payments/{id}", "billing.manage", s.paymentStatus)
+	unlocked("GET /billing/invoices/{id}", "billing.manage", s.invoice)
+	unlocked("POST /billing/razorpay/verify", "billing.manage", s.verifyRazorpay)
+	unlocked("GET /billing/simulator/{id}", "billing.manage", s.simulatorGet)
+	unlocked("POST /billing/simulator/{id}", "billing.manage", s.simulatorComplete)
+
+	// Phase 1: menu, tables, ordering, live orders
+	tenant("POST /media", "", "menu|qr_ordering", s.uploadImage)
+	m.HandleFunc("GET /media/{name}", s.serveMedia)
+
+	tenant("GET /menu", "menu.view", "menu", s.getMenu)
+	tenant("POST /menu/categories", "menu.manage", "menu", s.createCategory)
+	tenant("PATCH /menu/categories/{id}", "menu.manage", "menu", s.updateCategory)
+	tenant("DELETE /menu/categories/{id}", "menu.manage", "menu", s.deleteCategory)
+	tenant("POST /menu/categories/reorder", "menu.manage", "menu", s.reorderCategories)
+	tenant("POST /menu/items", "menu.manage", "menu", s.saveItem)
+	tenant("PUT /menu/items/{id}", "menu.manage", "menu", s.saveItem)
+	tenant("PATCH /menu/items/{id}", "menu.manage", "menu", s.setItemFlags)
+	tenant("DELETE /menu/items/{id}", "menu.manage", "menu", s.deleteItem)
+	tenant("POST /menu/items/reorder", "menu.manage", "menu", s.reorderItems)
+	tenant("POST /menu/groups", "menu.manage", "menu", s.saveGroup)
+	tenant("PUT /menu/groups/{id}", "menu.manage", "menu", s.saveGroup)
+	tenant("DELETE /menu/groups/{id}", "menu.manage", "menu", s.deleteGroup)
+
+	tenant("GET /tables", "", "tables|qr_ordering", s.listTables)
+	tenant("POST /areas", "tables.manage", "tables|qr_ordering", s.createArea)
+	tenant("PATCH /areas/{id}", "tables.manage", "tables|qr_ordering", s.updateArea)
+	tenant("DELETE /areas/{id}", "tables.manage", "tables|qr_ordering", s.deleteArea)
+	tenant("POST /tables", "tables.manage", "tables|qr_ordering", s.createTables)
+	tenant("PATCH /tables/{id}", "tables.manage", "tables|qr_ordering", s.updateTable)
+	tenant("DELETE /tables/{id}", "tables.manage", "tables|qr_ordering", s.deleteTable)
+	tenant("POST /tables/{id}/qr", "tables.manage", "tables|qr_ordering", s.newQR)
+
+	tenant("GET /ordering", "settings.manage", "qr_ordering", s.getOrdering)
+	tenant("PUT /ordering", "settings.manage", "qr_ordering", s.putOrdering)
+
+	tenant("GET /orders", "orders.view", "", s.listOrders)
+	tenant("POST /orders/{id}/status", "orders.manage", "", s.setOrderStatus)
+	tenant("POST /orders/{id}/paid", "payments.take", "", s.markPaid)
+	tenant("POST /orders/{id}/payments", "payments.take", "", s.addPayment)
+	tenant("POST /order-payments/{id}/void", "cash.manage", "", s.voidPayment)
+	tenant("POST /orders/{id}/refund", "cash.manage", "", s.refund)
+	tenant("POST /orders/{id}/discount", "discounts.give", "", s.setDiscount)
+	tenant("POST /orders/{id}/bill", "payments.take|orders.view", "", s.printBill)
+	tenant("POST /waiter-requests/{id}/done", "orders.view", "", s.resolveRequest)
+	tenant("GET /events", "orders.view|kitchen.view|pos.use", "", s.events)
+	tenant("GET /orders/{id}", "orders.view|pos.use", "", s.getOrder)
+	tenant("POST /orders/{id}/items", "orders.manage|pos.use", "", s.addItems)
+	tenant("POST /order-items/{id}/void", "orders.manage", "", s.voidItem)
+
+	// Phase 2: POS, kitchen tickets, kitchen display
+	tenant("GET /pos", "pos.use", "pos", s.posBootstrap)
+	tenant("POST /pos/orders", "pos.use", "pos", s.posCreateOrder)
+	tenant("GET /kitchen", "kitchen.view", "kitchen_display", s.kitchen)
+	tenant("POST /kots/{id}/status", "kitchen.view", "kot|kitchen_display", s.setKotStatus)
+	tenant("GET /kots/{id}", "kitchen.view|pos.use|orders.view", "kot", s.getKot)
+
+	// Phase 3: taxes, register, expenses
+	tenant("GET /billing-settings", "settings.manage", "", s.getBillingSettings)
+	tenant("PUT /billing-settings", "settings.manage", "", s.putBillingSettings)
+	tenant("POST /tax-groups", "settings.manage", "", s.createTaxGroup)
+	tenant("PATCH /tax-groups/{id}", "settings.manage", "", s.updateTaxGroup)
+	tenant("DELETE /tax-groups/{id}", "settings.manage", "", s.deleteTaxGroup)
+	tenant("POST /tax-groups/{id}/default", "settings.manage", "", s.defaultTaxGroup)
+	tenant("GET /register", "cash.manage", "cash_register", s.getRegister)
+	tenant("POST /register/open", "cash.manage", "cash_register", s.openRegister)
+	tenant("POST /register/{id}/movements", "cash.manage", "cash_register", s.addMovement)
+	tenant("POST /register/{id}/close", "cash.manage", "cash_register", s.closeRegister)
+	tenant("GET /register/{id}", "cash.manage|reports.view", "cash_register", s.getZ)
+	tenant("GET /expenses", "expenses.manage", "expenses", s.listExpenses)
+	tenant("POST /expenses", "expenses.manage", "expenses", s.createExpense)
+	tenant("DELETE /expenses/{id}", "expenses.manage", "expenses", s.deleteExpense)
+	tenant("POST /expense-categories", "expenses.manage", "expenses", s.createExpenseCategory)
+
+	// Phase 4: customers, reservations, delivery, customer display
+	tenant("GET /customers", "customers.view", "customers", s.listCustomers)
+	tenant("GET /customers/lookup", "customers.view|pos.use|delivery.manage|reservations.manage", "", s.lookupCustomer)
+	tenant("GET /customers/export", "customers.manage", "customers", s.exportCustomers)
+	tenant("GET /customers/{id}", "customers.view", "customers", s.getCustomer)
+	tenant("POST /customers", "customers.manage", "customers", s.saveCustomer)
+	tenant("PATCH /customers/{id}", "customers.manage", "customers", s.saveCustomer)
+	tenant("POST /customers/{id}/erase", "customers.manage", "customers", s.eraseCustomer)
+	tenant("POST /orders/{id}/customer", "orders.manage|pos.use", "", s.setOrderCustomer)
+	tenant("GET /reservations", "reservations.manage", "reservations", s.listReservations)
+	tenant("POST /reservations", "reservations.manage", "reservations", s.createReservation)
+	tenant("PATCH /reservations/{id}", "reservations.manage", "reservations", s.updateReservation)
+	tenant("POST /reservations/{id}/status", "reservations.manage", "reservations", s.setReservationStatus)
+	tenant("GET /reservation-settings", "reservations.manage", "reservations", s.getResSettings)
+	tenant("PUT /reservation-settings", "settings.manage", "reservations", s.putResSettings)
+	tenant("GET /deliveries", "delivery.manage", "delivery", s.deliveryBoard)
+	tenant("POST /orders/{id}/delivery", "delivery.manage", "delivery", s.setDelivery)
+	tenant("GET /drivers", "delivery.manage", "delivery", s.listDrivers)
+	tenant("POST /drivers", "delivery.manage", "delivery", s.saveDriver)
+	tenant("PATCH /drivers/{id}", "delivery.manage", "delivery", s.saveDriver)
+	tenant("GET /delivery-settings", "delivery.manage", "delivery", s.getDeliverySettings)
+	tenant("PUT /delivery-settings", "settings.manage", "delivery", s.putDeliverySettings)
+	tenant("GET /display", "pos.use", "customer_display", s.getDisplay)
+	tenant("POST /display", "pos.use", "customer_display", s.setDisplay)
+
+	// Phase 5: reports
+	// Phase 6: kitchen stations
+	tenant("GET /kitchen-stations", "menu.manage", "multi_kitchen", s.listStations)
+	tenant("POST /kitchen-stations", "menu.manage", "multi_kitchen", s.saveStation)
+	tenant("PATCH /kitchen-stations/{id}", "menu.manage", "multi_kitchen", s.saveStation)
+	tenant("DELETE /kitchen-stations/{id}", "menu.manage", "multi_kitchen", s.deleteStation)
+	tenant("PUT /kitchen-stations/routing", "menu.manage", "multi_kitchen", s.setRouting)
+
+	// Phase 6: inventory and recipes
+	tenant("GET /inventory", "inventory.view", "inventory", s.listStock)
+	tenant("POST /inventory/items", "inventory.manage", "inventory", s.saveStock)
+	tenant("PATCH /inventory/items/{id}", "inventory.manage", "inventory", s.saveStock)
+	tenant("GET /inventory/items/{id}", "inventory.view", "inventory", s.getStock)
+	tenant("GET /inventory/movements", "inventory.view", "inventory", s.listMovements)
+	tenant("POST /inventory/movements", "inventory.manage", "inventory", s.recordStock)
+	tenant("GET /inventory/usage", "inventory.view", "inventory", s.stockUsage)
+	tenant("GET /inventory/recipes", "inventory.view", "inventory", s.recipeCosts)
+	tenant("GET /menu/items/{id}/recipe", "inventory.view", "inventory", s.getRecipe)
+	tenant("PUT /menu/items/{id}/recipe", "menu.manage", "inventory", s.saveRecipe)
+
+	// Phase 6: POS terminals
+	tenant("GET /terminals", "pos.use|cash.manage|settings.manage", "multi_pos", s.listTerminals)
+	tenant("POST /terminals", "settings.manage", "multi_pos", s.saveTerminal)
+	tenant("PATCH /terminals/{id}", "settings.manage", "multi_pos", s.saveTerminal)
+
+	// Phase 6: SMS and WhatsApp messages to guests
+	tenant("GET /messaging", "settings.manage", "sms|whatsapp", s.getMessaging)
+	tenant("PUT /messaging", "settings.manage", "sms|whatsapp", s.putMessaging)
+	tenant("POST /messaging/test", "settings.manage", "sms|whatsapp", s.testMessage)
+
+	// Phase 6: custom domains
+	tenant("GET /domain", "settings.manage", "custom_domain", s.getDomain)
+	tenant("POST /domain", "settings.manage", "custom_domain", s.addDomain)
+	tenant("POST /domain/check", "settings.manage", "custom_domain", s.checkDomain)
+	tenant("DELETE /domain", "settings.manage", "custom_domain", s.removeDomain)
+
+	// Phase 6: self-order kiosks
+	tenant("GET /kiosks", "settings.manage", "kiosk", s.listKiosks)
+	tenant("POST /kiosks", "settings.manage", "kiosk", s.saveKiosk)
+	tenant("PATCH /kiosks/{id}", "settings.manage", "kiosk", s.saveKiosk)
+	tenant("POST /kiosks/{id}/reset", "settings.manage", "kiosk", s.resetKiosk)
+	tenant("DELETE /kiosks/{id}", "settings.manage", "kiosk", s.deleteKiosk)
+
+	// Phase 6: loyalty
+	tenant("GET /loyalty", "customers.view", "loyalty", s.getLoyalty)
+	tenant("PUT /loyalty", "settings.manage", "loyalty", s.putLoyalty)
+	tenant("GET /customers/{id}/points", "customers.view", "loyalty", s.customerPoints)
+	tenant("POST /customers/{id}/points", "customers.manage", "loyalty", s.adjustPoints)
+
+	// Phase 7: API keys and webhooks
+	tenant("GET /developer", "api.manage", "api", s.getDeveloper)
+	tenant("POST /developer/keys", "api.manage", "api", s.createAPIKey)
+	tenant("DELETE /developer/keys/{id}", "api.manage", "api", s.revokeAPIKey)
+	tenant("POST /developer/webhooks", "api.manage", "api", s.createWebhook)
+	tenant("PATCH /developer/webhooks/{id}", "api.manage", "api", s.updateWebhook)
+	tenant("DELETE /developer/webhooks/{id}", "api.manage", "api", s.deleteWebhook)
+	tenant("POST /developer/webhooks/{id}/secret", "api.manage", "api", s.rollWebhookSecret)
+	tenant("POST /developer/webhooks/{id}/test", "api.manage", "api", s.testWebhook)
+	tenant("GET /developer/webhooks/{id}/deliveries", "api.manage", "api", s.listDeliveries)
+	tenant("POST /developer/deliveries/{id}/retry", "api.manage", "api", s.retryDelivery)
+
+	// The REST API for the restaurant's own systems: an API key instead of a session.
+	// v1(pattern, scope, perm, feature, handler). Handlers are the same ones the app uses.
+	v1 := func(pattern, scope, perm, feature string, fn handler) {
+		h(pattern, s.requireAPIKey(scope, perm, feature, fn))
+	}
+	v1("GET /v1/branches", "orders:read", "", "", s.listBranches)
+	v1("GET /v1/menu", "menu:read", "menu.view", "menu", s.getMenu)
+	v1("PATCH /v1/menu/items/{id}", "menu:write", "menu.manage", "menu", s.setItemFlags)
+	v1("GET /v1/orders", "orders:read", "orders.view", "", s.listOrders)
+	v1("GET /v1/orders/{id}", "orders:read", "orders.view", "", s.getOrder)
+	v1("POST /v1/orders", "orders:write", "pos.use", "pos", s.posCreateOrder)
+	v1("POST /v1/orders/{id}/status", "orders:write", "orders.manage", "", s.setOrderStatus)
+	v1("GET /v1/customers", "customers:read", "customers.view", "customers", s.listCustomers)
+	v1("GET /v1/customers/{id}", "customers:read", "customers.view", "customers", s.getCustomer)
+	v1("GET /v1/reservations", "reservations:read", "reservations.manage", "reservations", s.listReservations)
+	v1("POST /v1/reservations", "reservations:write", "reservations.manage", "reservations", s.createReservation)
+	v1("PATCH /v1/reservations/{id}", "reservations:write", "reservations.manage", "reservations", s.updateReservation)
+	v1("POST /v1/reservations/{id}/status", "reservations:write", "reservations.manage", "reservations", s.setReservationStatus)
+	v1("GET /v1/reports/summary", "reports:read", "reports.view", "reports", s.reportSummary)
+	v1("GET /v1/inventory", "inventory:read", "inventory.view", "inventory", s.listStock)
+
+	tenant("GET /dashboard", "", "", s.dashboard)
+	tenant("GET /reports/summary", "reports.view", "reports", s.reportSummary)
+	tenant("GET /reports/export", "reports.view", "report_export", s.exportReport)
+
+	// Guests (no sign-in)
+	h("GET /public/r/{slug}", s.guestMenu)
+	h("POST /public/r/{slug}/orders", s.placeOrder)
+	h("POST /public/r/{slug}/quote", s.guestQuote)
+	h("POST /public/r/{slug}/waiter", s.callWaiter)
+	h("GET /public/domains/resolve", s.resolveDomain)
+	h("GET /public/domains/allowed", s.domainAllowed)
+	h("GET /public/kiosk/{token}", s.kioskMenu)
+	h("POST /public/kiosk/{token}/quote", s.guestQuote)
+	h("POST /public/kiosk/{token}/orders", s.placeOrder)
+	h("GET /public/r/{slug}/book", s.publicBooking)
+	h("POST /public/r/{slug}/book", s.publicBook)
+	h("GET /public/bookings/{token}", s.publicBookingView)
+	h("POST /public/bookings/{token}/cancel", s.publicBookingCancel)
+	h("GET /public/orders/{token}", s.guestOrderView)
+	h("POST /public/orders/{token}/pay", s.guestPay)
+	h("POST /public/orders/{token}/razorpay", s.guestRazorpayVerify)
+	h("POST /public/orders/{token}/simulate", s.guestSimulate)
+
+	// Platform admin
+	admin("GET /admin/overview", s.adminOverview)
+	admin("GET /admin/restaurants", s.adminListRestaurants)
+	admin("GET /admin/restaurants/{id}", s.adminGetRestaurant)
+	admin("PATCH /admin/restaurants/{id}", s.adminUpdateRestaurant)
+	admin("POST /admin/restaurants/{id}/payments", s.adminRecordPayment)
+	admin("GET /admin/plans", s.adminListPlans)
+	admin("POST /admin/plans", s.adminSavePlan)
+	admin("PUT /admin/plans/{id}", s.adminSavePlan)
+	admin("POST /admin/plans/{id}/{action}", s.adminArchivePlan)
+	admin("GET /admin/payments", s.adminListPayments)
+	admin("GET /admin/settings", s.adminGetSettings)
+	admin("PUT /admin/settings", s.adminPutSettings)
+
+	h("/", func(w http.ResponseWriter, r *http.Request) error { return notFound("That endpoint") })
+	return securityHeaders(m)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}

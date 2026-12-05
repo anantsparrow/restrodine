@@ -1,0 +1,646 @@
+"use client";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { can, useMe } from "@/components/app-shell";
+import { IconArrowLeft, IconClose, IconPlus, IconPrint, IconScooter, IconScreen, IconSearch, IconUser } from "@/components/icons";
+import { CustomerFields, type FoundCustomer, fmtPhone } from "@/components/guests";
+import { DietMark } from "@/components/menu-bits";
+import { useToast } from "@/components/toast";
+import { Badge, Button, Dialog, Field, Input, Segmented, Select, Skeleton } from "@/components/ui";
+import { api, ApiError, useApi } from "@/lib/client";
+import { type Terminal, savedTill, saveTill } from "@/lib/till";
+import { money } from "@/lib/format";
+import { type Category, type Group, type MenuItem, fromPrice, groupRule } from "@/lib/menu";
+import { type Bill, BillSummary, DiscountDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
+import { DELIVERY_STATUS, KOT_STATUS, type Kot, type Order, ORDER_STATUS, minsSince, sinceLabel, useLive, useNow } from "@/lib/orders";
+
+interface OpenOrder { id: string; tableId: string | null; number: number; type: string; status: string; customerName: string | null; total: number; paymentStatus: string; source: string; createdAt: string }
+interface PosData {
+  branchId: string; branches: { id: string; name: string }[]; areas: { id: string; name: string }[];
+  tables: { id: string; areaId: string | null; name: string; seats: number }[]; open: OpenOrder[];
+  categories: Category[]; groups: Group[]; currency: string; kitchen: boolean; registerOpen: boolean | null;
+  terminals: Terminal[];
+}
+
+interface NewLine { key: string; itemId: string; variantId: string; options: string[]; quantity: number; note: string; name: string; detail: string; unit: number }
+
+/** What the ticket is about: a new order on a table or for takeaway, or an existing order. */
+type Target = { kind: "new"; type: "dine_in" | "takeaway" | "delivery"; tableId?: string; tableName?: string } | { kind: "order"; id: string };
+
+function Pos() {
+  const { me } = useMe();
+  const sp = useSearchParams();
+  const router = useRouter();
+  const [branchId, setBranchId] = useState("");
+  const [till, setTill] = useState<string | null>(null);
+  useEffect(() => setTill(savedTill()), []);
+  const qs = new URLSearchParams({ ...(branchId ? { branchId } : {}), ...(till ? { terminalId: till } : {}) }).toString();
+  const { data, error, reload } = useApi<PosData>(till === null ? null : `/pos${qs ? `?${qs}` : ""}`);
+  const toast = useToast();
+  // A till removed or switched off since this device last used it: fall back to the main register and say so.
+  useEffect(() => {
+    if (till && error && (error.code === "terminal_gone" || error.code === "terminal_off" || error.code === "feature")) {
+      toast(`${error.message} Using the main register.`, "bad");
+      saveTill("");
+      setTill("");
+    }
+  }, [error, till, toast]);
+  const pickTill = (id: string) => { saveTill(id); setTill(id); };
+  const [target, setTarget] = useState<Target | null>(null);
+  const [area, setArea] = useState("all");
+  const now = useNow();
+  const live = useLive(() => void reload());
+
+  // /app/pos?order=… opens that order (from the Orders board).
+  useEffect(() => {
+    const id = sp.get("order");
+    if (id) setTarget({ kind: "order", id });
+  }, [sp]);
+  const close = useCallback(() => { setTarget(null); router.replace("/app/pos"); void reload(); }, [router, reload]);
+
+  if (!data) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-96" /></div>;
+  const feats = me?.restaurant?.plan.features ?? [];
+  const canDeliver = feats.includes("delivery");
+  const display = feats.includes("customer_display");
+  const tills = data.terminals.filter((x) => x.isActive && x.branchId === data.branchId);
+  if (target) return <Ticket data={data} till={till ?? ""} target={target} setTarget={setTarget} onClose={close} reloadFloor={reload} canVoid={can(me, "orders.manage")} canPay={can(me, "payments.take")} canDiscount={can(me, "discounts.give")} canCash={can(me, "cash.manage")} display={display} customers={feats.includes("customers") && can(me, "customers.view")} />;
+
+  const openByTable = new Map<string, OpenOrder[]>();
+  for (const o of data.open) if (o.tableId) openByTable.set(o.tableId, [...(openByTable.get(o.tableId) ?? []), o]);
+  const takeaway = data.open.filter((o) => !o.tableId && o.type !== "delivery");
+  const deliveries = data.open.filter((o) => o.type === "delivery");
+  const tables = data.tables.filter((t) => area === "all" || t.areaId === area);
+  const busy = data.tables.filter((t) => openByTable.has(t.id)).length;
+
+  return (
+    <div>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-[28px] leading-tight font-semibold tracking-tight text-heading">POS</h1>
+          <p className="mt-1 flex items-center gap-2 text-sm text-muted">
+            <span className={`size-2 rounded-full ${live === "live" ? "bg-ok" : "bg-warn"}`} aria-hidden="true" />
+            {busy} of {data.tables.length} tables seated · {takeaway.length} takeaway{canDeliver ? ` · ${deliveries.length} delivery` : ""} open
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {tills.length > 0 && (
+            <label htmlFor="till-pick" className="flex items-center gap-2 text-sm text-muted">
+              Till
+              <Select id="till-pick" title="The till this device takes payments on" value={till ?? ""} onChange={(e) => pickTill(e.target.value)} className="w-auto min-w-[150px]">
+                <option value="">Main register</option>
+                {tills.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </Select>
+            </label>
+          )}
+          {data.branches.length > 1 && (
+            <Select aria-label="Branch" value={data.branchId} onChange={(e) => { setBranchId(e.target.value); pickTill(""); }} className="w-auto min-w-[160px]">
+              {data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </Select>
+          )}
+          {display && <a href={`/display${data.branches.length > 1 ? `?branchId=${data.branchId}` : ""}`} target="_blank" rel="noreferrer"><Button title="Open on the screen that faces the guest"><IconScreen />Customer display</Button></a>}
+          {canDeliver && <Button onClick={() => setTarget({ kind: "new", type: "delivery" })}><IconScooter />New delivery</Button>}
+          <Button variant="primary" onClick={() => setTarget({ kind: "new", type: "takeaway" })}><IconPlus />New takeaway</Button>
+        </div>
+      </div>
+
+      {data.areas.length > 0 && (
+        <div className="mb-4"><Segmented label="Area" value={area} onChange={setArea} options={[{ value: "all", label: "All" }, ...data.areas.map((a) => ({ value: a.id, label: a.name }))]} /></div>
+      )}
+
+      {data.tables.length === 0 ? (
+        <div className="rounded-[10px] bg-bg p-8 text-center shadow-card ring-1 ring-line">
+          <p className="text-sm font-medium text-heading">No tables yet</p>
+          <p className="mt-1 text-[13px] text-muted">Add tables to take dine-in orders, or start a takeaway.</p>
+          <Link href="/app/tables" className="mt-4 inline-block"><Button>Add tables</Button></Link>
+        </div>
+      ) : (
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3">
+          {tables.map((t) => {
+            const orders = openByTable.get(t.id) ?? [];
+            const first = orders[0];
+            const total = orders.reduce((s, o) => s + o.total, 0);
+            const needsAccept = orders.some((o) => o.status === "placed");
+            const ready = orders.some((o) => o.status === "ready");
+            return (
+              <li key={t.id}>
+                <button type="button" onClick={() => setTarget(first ? { kind: "order", id: first.id } : { kind: "new", type: "dine_in", tableId: t.id, tableName: t.name })}
+                  className={`flex h-[112px] w-full flex-col rounded-[10px] p-3 text-left shadow-card ring-1 transition-colors ${first ? "bg-brand-soft ring-brand/40 hover:ring-brand" : "bg-bg ring-line hover:ring-line-strong"}`}>
+                  <span className="flex w-full items-start justify-between gap-2">
+                    <span className="text-lg font-semibold text-heading">{t.name}</span>
+                    {needsAccept ? <Badge tone="warn">New</Badge> : ready ? <Badge tone="ok">Ready</Badge> : null}
+                  </span>
+                  {first ? (
+                    <span className="mt-auto">
+                      <span className="block text-[15px] font-semibold text-heading tabular-nums">{money(total, data.currency)}</span>
+                      <span className="block text-[12px] text-muted tabular-nums">#{orders.map((o) => o.number).join(", #")} · {sinceLabel(minsSince(now, first.createdAt))}</span>
+                    </span>
+                  ) : (
+                    <span className="mt-auto text-[12px] text-faint">{t.seats} seats · free</span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {[{ title: "Takeaway", list: takeaway }, { title: "Delivery", list: deliveries }].filter((g) => g.list.length > 0).map((g) => (
+        <section key={g.title} className="mt-8">
+          <h2 className="mb-3 text-sm font-semibold text-heading">{g.title}</h2>
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
+            {g.list.map((o) => (
+              <li key={o.id}>
+                <button type="button" onClick={() => setTarget({ kind: "order", id: o.id })} className="flex w-full items-center justify-between gap-3 rounded-[10px] bg-bg p-3 text-left shadow-card ring-1 ring-line hover:ring-line-strong">
+                  <span className="min-w-0">
+                    <span className="block text-[15px] font-semibold text-heading">#{o.number}{o.customerName && <span className="font-normal text-muted"> · {o.customerName}</span>}</span>
+                    <span className="block text-[12px] text-muted">{ORDER_STATUS[o.status]?.label} · {sinceLabel(minsSince(now, o.createdAt))}</span>
+                  </span>
+                  <span className="text-sm font-medium text-heading tabular-nums">{money(o.total, data.currency)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- the ticket screen */
+
+function Ticket({ data, till, target, setTarget, onClose, reloadFloor, canVoid, canPay, canDiscount, canCash, display, customers }: { data: PosData; till: string; target: Target; setTarget: (t: Target) => void; onClose: () => void; reloadFloor: () => Promise<void> | void; canVoid: boolean; canPay: boolean; canDiscount: boolean; canCash: boolean; display: boolean; customers: boolean }) {
+  const cur = data.currency;
+  const toast = useToast();
+  const now = useNow();
+  const [order, setOrder] = useState<{ order: Order; kots: Kot[]; bill: Bill } | null>(null);
+  const [dialog, setDialog] = useState<null | "pay" | "discount" | "refund">(null);
+  const [voidPay, setVoidPay] = useState<Payment | null>(null);
+  const [change, setChange] = useState(0);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [lines, setLines] = useState<NewLine[]>([]);
+  const [cat, setCat] = useState<string>("all");
+  const [q, setQ] = useState("");
+  const [picking, setPicking] = useState<MenuItem | null>(null);
+  const [customer, setCustomer] = useState({ name: "", phone: "", note: "", address: "", landmark: "" });
+  const [saved, setSaved] = useState<FoundCustomer["addresses"]>([]);
+  const [guestDialog, setGuestDialog] = useState(false);
+  const delivery = target.kind === "new" && target.type === "delivery";
+  const [busy, setBusy] = useState(false);
+  const [voiding, setVoiding] = useState<Order["items"][number] | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const orderId = target.kind === "order" ? target.id : null;
+
+  const load = useCallback(async () => {
+    if (!orderId) return setOrder(null);
+    try {
+      setOrder(await api(`/orders/${orderId}`));
+      setLoadErr(null);
+    } catch (e) {
+      setLoadErr((e as ApiError).message);
+    }
+  }, [orderId]);
+  useEffect(() => { void load(); }, [load]);
+  useLive(() => void load());
+
+  // The screen facing the guest follows the ticket that's open here.
+  useEffect(() => {
+    if (!display) return;
+    void api("/display", { method: "POST", body: { branchId: data.branchId, orderId: orderId ?? "" } }).catch(() => {});
+  }, [display, orderId, data.branchId]);
+
+  // "/" jumps to search; Escape goes back to the floor when nothing else is open.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement)?.closest("input,textarea,select");
+      if (e.key === "/" && !typing) { e.preventDefault(); search.current?.focus(); }
+      if (e.key === "Escape" && !typing && !picking && !voiding && !dialog && !voidPay) onClose();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose, picking, voiding, dialog, voidPay]);
+
+  const items = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return data.categories
+      .filter((c) => s || cat === "all" || c.id === cat)
+      .flatMap((c) => c.items)
+      .filter((i) => !s || i.name.toLowerCase().includes(s));
+  }, [data.categories, cat, q]);
+
+  function addLine(l: Omit<NewLine, "key">) {
+    const key = `${l.itemId}|${l.variantId}|${[...l.options].sort().join(",")}|${l.note.trim()}`;
+    setLines((ls) => (ls.some((x) => x.key === key) ? ls.map((x) => (x.key === key ? { ...x, quantity: Math.min(99, x.quantity + l.quantity) } : x)) : [...ls, { ...l, key }]));
+  }
+  function tapItem(it: MenuItem) {
+    if (!it.isAvailable) return;
+    const groups = it.groupIds.map((g) => data.groups.find((x) => x.id === g)).filter((g) => g && g.options.length);
+    if (it.variants.length || groups.length) return setPicking(it);
+    addLine({ itemId: it.id, variantId: "", options: [], quantity: 1, note: "", name: it.name, detail: "", unit: it.price });
+  }
+
+  const o = order?.order;
+  const closed = o && (o.status === "completed" || o.status === "cancelled");
+  const newTotal = lines.reduce((s, l) => s + l.unit * l.quantity, 0);
+  const title = target.kind === "new" ? (target.type === "takeaway" ? "New takeaway" : target.type === "delivery" ? "New delivery" : `Table ${target.tableName}`) : o ? (o.table ? `Table ${o.table}` : o.type === "delivery" ? "Delivery" : "Takeaway") : "…";
+  const tableOrders = o?.tableId ? data.open.filter((x) => x.tableId === o.tableId) : [];
+
+  async function send() {
+    if (!lines.length) return;
+    setBusy(true);
+    const body = lines.map((l) => ({ itemId: l.itemId, variantId: l.variantId, options: l.options, quantity: l.quantity, note: l.note }));
+    try {
+      if (target.kind === "new") {
+        const r = await api<{ id: string; number: number; kotId: string | null }>("/pos/orders", {
+          method: "POST",
+          body: { branchId: data.branchId, type: target.type, tableId: target.tableId, customerName: customer.name, customerPhone: customer.phone, note: customer.note, address: customer.address, landmark: customer.landmark, items: body },
+        });
+        toast(data.kitchen ? `Order #${r.number} sent to the kitchen` : `Order #${r.number} saved`);
+        setLines([]);
+        setTarget({ kind: "order", id: r.id });
+      } else {
+        await api(`/orders/${target.id}/items`, { method: "POST", body: { items: body } });
+        toast(o?.status === "placed" ? "Added. Accept the order to send it to the kitchen." : "Added and sent to the kitchen");
+        setLines([]);
+        await load();
+      }
+      void reloadFloor();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function status(s: string, label: string) {
+    if (!o) return;
+    try {
+      await api(`/orders/${o.id}/status`, { method: "POST", body: { status: s } });
+      toast(label);
+      if (s === "completed") return onClose();
+      await load();
+      void reloadFloor();
+    } catch (e) {
+      toast((e as Error).message, "bad");
+    }
+  }
+  const bill = order?.bill;
+  function billChanged(b: Bill) {
+    setOrder((x) => x && { ...x, bill: b });
+    void load();
+    void reloadFloor();
+  }
+
+  // Sent lines, grouped by the ticket they went on.
+  const groups = useMemo(() => {
+    if (!order) return [];
+    const byKot = new Map<string, Order["items"]>();
+    for (const it of order.order.items) {
+      const k = it.kotId ?? "unsent";
+      byKot.set(k, [...(byKot.get(k) ?? []), it]);
+    }
+    return [...byKot.entries()].map(([k, its]) => ({ kot: order.kots.find((x) => x.id === k) ?? null, items: its }));
+  }, [order]);
+
+  return (
+    <div className="-mx-6 -my-8 flex h-[calc(100dvh-56px)] min-h-[560px] lg:-mx-8">
+      {/* menu */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-2 border-b border-line bg-bg px-4 py-3">
+          <Button variant="ghost" onClick={onClose} aria-label="Back to tables"><IconArrowLeft />Tables</Button>
+          <label className="flex h-9 max-w-[360px] flex-1 items-center gap-2 rounded-md bg-subtle px-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-brand">
+            <IconSearch className="text-muted" />
+            <input ref={search} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search items" className="h-full w-full bg-transparent text-sm outline-none placeholder:text-faint" aria-label="Search items" />
+            <kbd className="rounded border border-line-strong px-1 text-[11px] text-muted">/</kbd>
+          </label>
+        </div>
+        <div className="flex min-h-0 flex-1">
+          <nav aria-label="Categories" className="w-44 shrink-0 overflow-y-auto border-r border-line bg-bg p-2">
+            {[{ id: "all", name: "All items", items: data.categories.flatMap((c) => c.items) }, ...data.categories].map((c) => (
+              <button key={c.id} type="button" onClick={() => { setCat(c.id); setQ(""); }}
+                className={`mb-0.5 flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left text-sm ${cat === c.id && !q ? "bg-brand-soft font-medium text-heading" : "text-ink hover:bg-subtle"}`}>
+                <span className="truncate">{c.name}</span><span className="text-[12px] text-muted tabular-nums">{c.items.length}</span>
+              </button>
+            ))}
+          </nav>
+          <div className="min-w-0 flex-1 overflow-y-auto bg-app p-4">
+            {items.length === 0 ? <p className="py-16 text-center text-sm text-muted">No items match.</p> : (
+              <ul className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2.5">
+                {items.map((it) => {
+                  const p = fromPrice(it);
+                  const inTicket = lines.filter((l) => l.itemId === it.id).reduce((s, l) => s + l.quantity, 0);
+                  return (
+                    <li key={it.id}>
+                      <button type="button" disabled={!it.isAvailable || !!closed} onClick={() => tapItem(it)}
+                        className={`relative flex h-[92px] w-full flex-col rounded-lg bg-bg p-3 text-left shadow-card ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${inTicket ? "ring-brand" : "ring-line hover:ring-line-strong"}`}>
+                        <span className="flex items-start gap-1.5"><DietMark diet={it.diet} size={11} /><span className="line-clamp-2 text-[13px] leading-snug font-medium text-heading">{it.name}</span></span>
+                        <span className="mt-auto flex items-center justify-between text-[13px]">
+                          <span className="text-ink tabular-nums">{p.from && <span className="text-muted">from </span>}{money(p.price, cur)}</span>
+                          {!it.isAvailable ? <span className="text-[12px] text-bad">Sold out</span> : (it.variants.length > 0 || it.groupIds.length > 0) && <span className="text-[11px] text-faint">Options</span>}
+                        </span>
+                        {inTicket > 0 && <span className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-brand-ink">{inTicket}</span>}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ticket */}
+      <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-bg">
+        <header className="border-b border-line px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold text-heading">{title}</h2>
+            {o && <Badge tone={ORDER_STATUS[o.status]?.tone}>{ORDER_STATUS[o.status]?.label}</Badge>}
+          </div>
+          <p className="text-[13px] text-muted">
+            {o ? <>#{o.number} · {o.source === "qr" ? "QR order" : o.source === "online" ? "Online" : "POS"} · {sinceLabel(minsSince(now, o.createdAt))}</> : "Tap items to add them."}
+          </p>
+          {o && (
+            <div className="mt-2 flex items-center gap-2 text-[13px]">
+              <IconUser className="shrink-0 text-muted" />
+              {o.customerName || o.customerPhone ? (
+                <span className="min-w-0 flex-1 truncate">
+                  {customers && o.customerId ? <Link href={`/app/customers/${o.customerId}`} target="_blank" className="text-heading hover:underline">{o.customerName ?? "Guest"}</Link> : <span className="text-heading">{o.customerName ?? "Guest"}</span>}
+                  {o.customerPhone && <span className="text-muted tabular-nums"> · {fmtPhone(o.customerPhone)}</span>}
+                </span>
+              ) : <span className="flex-1 text-muted">No guest details</span>}
+              {!closed && o.type !== "delivery" && <button type="button" onClick={() => setGuestDialog(true)} className="shrink-0 text-muted hover:text-heading">{o.customerName || o.customerPhone ? "Change" : "Add guest"}</button>}
+            </div>
+          )}
+          {tableOrders.length > 1 && (
+            <div className="mt-2 flex flex-wrap gap-1">
+              {tableOrders.map((x) => (
+                <button key={x.id} type="button" onClick={() => { setLines([]); setTarget({ kind: "order", id: x.id }); }} className={`rounded px-2 py-0.5 text-[12px] ring-1 ${x.id === o?.id ? "bg-brand-soft font-medium ring-brand" : "ring-line hover:bg-subtle"}`}>#{x.number}</button>
+              ))}
+            </div>
+          )}
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {loadErr && <p className="m-4 text-sm text-bad">{loadErr}</p>}
+          {o?.awaitingPayment && o.paymentStatus !== "paid" && <p className="mx-4 mt-3 rounded-md bg-warn-soft px-3 py-2 text-[13px] text-warn">The guest is paying online. The kitchen gets this order once they have, or when you accept it.</p>}
+          {o?.type === "delivery" && (
+            <div className="mx-4 mt-3 rounded-md bg-subtle px-3 py-2.5 text-[13px]">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="font-medium text-heading">Deliver to</span>
+                {o.deliveryStatus && <Badge tone={DELIVERY_STATUS[o.deliveryStatus].tone}>{DELIVERY_STATUS[o.deliveryStatus].label}</Badge>}
+              </div>
+              <p className="text-ink">{o.deliveryAddress}</p>
+              {o.deliveryLandmark && <p className="text-muted">{o.deliveryLandmark}</p>}
+              <p className="mt-1 text-muted">{o.driver ? `Driver: ${o.driver} · ` : ""}<Link href="/app/deliveries" className="text-brand hover:underline">Open deliveries</Link></p>
+            </div>
+          )}
+          {o?.note && <p className="mx-4 mt-3 rounded-md bg-subtle px-3 py-2 text-[13px] text-ink">Note: {o.note}</p>}
+          {groups.map(({ kot, items: its }) => (
+            <section key={kot?.id ?? "unsent"} className="border-b border-line px-4 py-3">
+              <div className="mb-1.5 flex items-center justify-between text-[12px]">
+                <span className="font-medium text-muted">{kot ? `KOT ${kot.number} · ${KOT_STATUS[kot.status]}` : "Not sent yet (waiting for you to accept)"}</span>
+                {kot && <Link href={`/app/kots/${kot.id}/print`} target="_blank" className="flex items-center gap-1 text-muted hover:text-heading"><IconPrint />Print</Link>}
+              </div>
+              <ul className="space-y-1.5">
+                {its.map((it) => (
+                  <li key={it.id} className={`flex items-start gap-2 text-sm ${it.voided ? "text-faint line-through" : ""}`}>
+                    <span className="w-6 shrink-0 font-semibold tabular-nums">{it.quantity}×</span>
+                    <span className="min-w-0 flex-1">
+                      <span className={it.voided ? "" : "text-heading"}>{it.name}</span>
+                      {(it.variant || it.modifiers.length > 0) && <span className="block text-[12px] text-muted">{[it.variant, ...it.modifiers.map((m) => m.name)].filter(Boolean).join(", ")}</span>}
+                      {it.note && <span className="block text-[12px] text-warn">&ldquo;{it.note}&rdquo;</span>}
+                      {it.voided && <span className="block text-[12px] no-underline">Removed: {it.voidReason}</span>}
+                    </span>
+                    <span className="tabular-nums">{money(it.lineTotal, cur)}</span>
+                    {canVoid && !it.voided && !closed && o?.paymentStatus !== "paid" && (
+                      <button type="button" onClick={() => setVoiding(it)} aria-label={`Remove ${it.name}`} className="rounded p-0.5 text-faint hover:bg-hover hover:text-bad"><IconClose /></button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+
+          {lines.length > 0 && (
+            <section className="px-4 py-3">
+              <p className="mb-1.5 text-[12px] font-medium text-brand">{o ? "Adding" : "New order"}</p>
+              <ul className="space-y-2">
+                {lines.map((l) => (
+                  <li key={l.key} className="flex items-start gap-2 text-sm">
+                    <div className="flex shrink-0 items-center rounded-md ring-1 ring-line">
+                      <button type="button" className="px-1.5 py-0.5 text-muted hover:text-heading" aria-label="One less" onClick={() => setLines(lines.flatMap((x) => (x.key === l.key ? (x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []) : [x])))}>−</button>
+                      <span className="w-5 text-center font-semibold tabular-nums">{l.quantity}</span>
+                      <button type="button" className="px-1.5 py-0.5 text-muted hover:text-heading" aria-label="One more" onClick={() => setLines(lines.map((x) => (x.key === l.key ? { ...x, quantity: Math.min(99, x.quantity + 1) } : x)))}>+</button>
+                    </div>
+                    <span className="min-w-0 flex-1">
+                      <span className="text-heading">{l.name}</span>
+                      {l.detail && <span className="block text-[12px] text-muted">{l.detail}</span>}
+                      {l.note && <span className="block text-[12px] text-warn">&ldquo;{l.note}&rdquo;</span>}
+                    </span>
+                    <span className="tabular-nums">{money(l.unit * l.quantity, cur)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {!o && (
+            <section className="space-y-2 border-t border-line px-4 py-3">
+              <p className="text-[12px] font-medium text-muted">{delivery ? "Customer" : "Guest"}</p>
+              <CustomerFields name={customer.name} phone={customer.phone} required={delivery} autoFocus={delivery}
+                onChange={(v) => setCustomer({ ...customer, ...v })}
+                onPick={(c) => { setSaved(c.addresses); if (delivery && c.addresses[0] && !customer.address) setCustomer((x) => ({ ...x, name: c.customer.name ?? x.name, phone: c.customer.phone ?? x.phone, address: c.addresses[0].address, landmark: c.addresses[0].landmark ?? "" })); }} />
+              {delivery && (
+                <>
+                  {saved.length > 1 && (
+                    <div className="flex flex-wrap gap-1">
+                      {saved.map((a) => <button key={a.address} type="button" onClick={() => setCustomer({ ...customer, address: a.address, landmark: a.landmark ?? "" })} className={`max-w-full truncate rounded px-2 py-0.5 text-[12px] ring-1 ${customer.address === a.address ? "bg-brand-soft ring-brand" : "ring-line hover:bg-subtle"}`}>{a.address}</button>)}
+                    </div>
+                  )}
+                  <Input placeholder="Address" aria-label="Delivery address" value={customer.address} maxLength={300} onChange={(e) => setCustomer({ ...customer, address: e.target.value })} />
+                  <Input placeholder="Landmark (optional)" aria-label="Landmark" value={customer.landmark} maxLength={120} onChange={(e) => setCustomer({ ...customer, landmark: e.target.value })} />
+                </>
+              )}
+              <Input placeholder="Note for the kitchen" aria-label="Order note" value={customer.note} onChange={(e) => setCustomer({ ...customer, note: e.target.value })} />
+            </section>
+          )}
+          {!o && !lines.length && <p className="px-4 py-10 text-center text-sm text-faint">Nothing on this ticket yet.</p>}
+        </div>
+
+        <footer className="border-t border-line px-4 py-3">
+          {bill && !lines.length ? (
+            <div className="mb-3 space-y-2.5">
+              <BillSummary bill={bill} currency={cur} compact />
+              <PaymentList bill={bill} currency={cur} canVoid={canCash && !closed} onVoid={setVoidPay} />
+              {change > 0 && <p className="flex justify-between rounded-md bg-ok-soft px-3 py-2 text-sm font-medium text-ok"><span>Give change</span><span className="tabular-nums">{money(change, cur, { exact: true })}</span></p>}
+            </div>
+          ) : (
+            <dl className="mb-3 space-y-1 text-sm">
+              {o && lines.length > 0 && <div className="flex justify-between text-muted"><dt>On the order</dt><dd className="tabular-nums">{money(o.total, cur)}</dd></div>}
+              <div className="flex items-baseline justify-between"><dt className="font-medium text-heading">{o ? "Adding" : "Items"}</dt><dd className="text-xl font-semibold text-heading tabular-nums">{money(newTotal, cur)}</dd></div>
+              <p className="text-[12px] text-faint">Taxes and charges are added on the bill.</p>
+            </dl>
+          )}
+          {lines.length > 0 || !o ? (
+            <div className="flex gap-2">
+              {lines.length > 0 && <Button onClick={() => setLines([])}>Clear</Button>}
+              <Button variant="primary" size="lg" className="flex-1" busy={busy} disabled={!lines.length || (delivery && (!customer.phone.trim() || !customer.name.trim() || customer.address.trim().length < 5))}
+                title={delivery && lines.length ? "Add the customer's name, phone and address" : undefined} onClick={() => void send()}>
+                {data.kitchen && o?.status !== "placed" ? `Send to kitchen · ${money(newTotal, cur)}` : `Save · ${money(newTotal, cur)}`}
+              </Button>
+            </div>
+          ) : !closed && bill ? (
+            <div className="space-y-2">
+              <div className="flex gap-2">
+                {o.status === "placed" && <Button variant="primary" size="lg" className="flex-1" onClick={() => void status("accepted", "Accepted and sent to the kitchen")}>Accept</Button>}
+                {o.status === "ready" && <Button variant="primary" size="lg" className="flex-1" onClick={() => void status("served", "Marked served")}>Served</Button>}
+                {canPay && bill.balance > 0 && o.status !== "placed" && o.status !== "ready" && (
+                  <Button variant="primary" size="lg" className="flex-1" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment · {money(bill.balance, cur, { exact: true })}</Button>
+                )}
+                {bill.balance <= 0 && o.status !== "placed" && o.status !== "ready" && (
+                  <Button variant="primary" size="lg" className="flex-1" onClick={() => void status("completed", `Order #${o.number} closed`)}>Close order</Button>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <a href={`/app/orders/${o.id}/bill`} target="_blank" rel="noreferrer" className="flex-1"><Button className="w-full"><IconPrint />Print bill</Button></a>
+                {canDiscount && bill.paid === 0 && <Button className="flex-1" onClick={() => setDialog("discount")}>{bill.discountKind ? "Edit discount" : "Discount"}</Button>}
+                {canPay && bill.balance > 0 && (o.status === "placed" || o.status === "ready") && <Button className="flex-1" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment</Button>}
+              </div>
+            </div>
+          ) : bill ? (
+            <div className="space-y-2">
+              <p className="text-center text-sm text-muted">This order is {o!.status === "cancelled" ? "cancelled" : "closed"}{bill.billNo ? ` · Bill ${bill.billNo}` : ""}.</p>
+              {o!.status === "completed" && (
+                <div className="flex gap-2">
+                  <a href={`/app/orders/${o!.id}/bill`} target="_blank" rel="noreferrer" className="flex-1"><Button className="w-full"><IconPrint />Reprint bill</Button></a>
+                  {canCash && bill.paid > 0 && <Button className="flex-1" onClick={() => setDialog("refund")}>Refund</Button>}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </footer>
+      </aside>
+
+      {picking && <OptionsDialog item={picking} groups={data.groups} currency={cur} onClose={() => setPicking(null)} onAdd={(l) => { addLine(l); setPicking(null); }} />}
+      {dialog === "pay" && o && bill && <PaymentDialog orderId={o.id} bill={bill} currency={cur} registerOpen={data.registerOpen} terminalId={till} onClose={() => setDialog(null)}
+        onDone={(b, ch) => { setDialog(null); setChange(ch); billChanged(b); toast(b.balance <= 0 ? (ch > 0 ? `Paid. Give ${money(ch, cur, { exact: true })} change.` : "Paid in full") : `Part paid. ${money(b.balance, cur, { exact: true })} still due.`); }} />}
+      {dialog === "discount" && o && bill && <DiscountDialog orderId={o.id} bill={bill} currency={cur} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Discount updated"); }} />}
+      {dialog === "refund" && o && bill && <RefundDialog orderId={o.id} bill={bill} currency={cur} terminalId={till} onClose={() => setDialog(null)} onDone={(b) => { setDialog(null); billChanged(b); toast("Refund recorded"); }} />}
+      {voidPay && <VoidPaymentDialog payment={voidPay} currency={cur} onClose={() => setVoidPay(null)} onDone={(b) => { setVoidPay(null); billChanged(b); toast("Payment voided"); }} />}
+      {guestDialog && o && <GuestDialog order={o} onClose={() => setGuestDialog(false)} onDone={() => { setGuestDialog(false); toast("Guest saved"); void load(); }} />}
+      {voiding && <VoidDialog item={voiding} onClose={() => setVoiding(null)} onDone={() => { setVoiding(null); void load(); void reloadFloor(); }} />}
+    </div>
+  );
+}
+
+function OptionsDialog({ item, groups, currency, onClose, onAdd }: { item: MenuItem; groups: Group[]; currency: string; onClose: () => void; onAdd: (l: Omit<NewLine, "key">) => void }) {
+  const mine = item.groupIds.map((id) => groups.find((g) => g.id === id)).filter((g): g is Group => !!g && g.options.length > 0);
+  const [variant, setVariant] = useState(item.variants[0]?.id ?? "");
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [qty, setQty] = useState(1);
+  const [note, setNote] = useState("");
+  const v = item.variants.find((x) => x.id === variant);
+  const opts = mine.flatMap((g) => g.options.filter((o) => picked[g.id]?.includes(o.id)));
+  const unit = (v ? v.price : item.price) + opts.reduce((s, o) => s + o.price, 0);
+  const missing = mine.find((g) => (picked[g.id]?.length ?? 0) < g.min);
+  function toggle(g: Group, id: string) {
+    const cur = picked[g.id] ?? [];
+    if (g.max === 1) return setPicked({ ...picked, [g.id]: cur[0] === id && g.min === 0 ? [] : [id] });
+    if (cur.includes(id)) return setPicked({ ...picked, [g.id]: cur.filter((x) => x !== id) });
+    if (cur.length < g.max) setPicked({ ...picked, [g.id]: [...cur, id] });
+  }
+  const add = () => onAdd({ itemId: item.id, variantId: variant, options: opts.map((o) => o.id), quantity: qty, note, name: item.name, detail: [v?.name, ...opts.map((o) => o.name)].filter(Boolean).join(", "), unit });
+  return (
+    <Dialog open onClose={onClose} title={item.name} width={520} footer={<>
+      <div className="mr-auto flex items-center rounded-md ring-1 ring-line-strong">
+        <button type="button" className="h-8 w-8 text-muted hover:text-heading" onClick={() => setQty(Math.max(1, qty - 1))} aria-label="One less">−</button>
+        <span className="w-6 text-center text-sm font-semibold tabular-nums">{qty}</span>
+        <button type="button" className="h-8 w-8 text-muted hover:text-heading" onClick={() => setQty(Math.min(99, qty + 1))} aria-label="One more">+</button>
+      </div>
+      <Button onClick={onClose}>Cancel</Button>
+      <Button variant="primary" disabled={!!missing} title={missing ? `Choose ${missing.name}` : undefined} onClick={add}>Add · {money(unit * qty, currency)}</Button>
+    </>}>
+      <div className="space-y-5">
+        {item.variants.length > 0 && (
+          <fieldset>
+            <legend className="mb-2 text-[13px] font-semibold text-heading">Size</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {item.variants.map((x) => (
+                <button key={x.id} type="button" aria-pressed={variant === x.id} onClick={() => setVariant(x.id)} className={`flex items-center justify-between rounded-md px-3 py-2.5 text-sm ring-1 ring-inset ${variant === x.id ? "bg-brand-soft font-medium ring-brand" : "ring-line-strong hover:bg-subtle"}`}>
+                  <span>{x.name}</span><span className="tabular-nums text-muted">{money(x.price, currency)}</span>
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        )}
+        {mine.map((g) => (
+          <fieldset key={g.id}>
+            <legend className="mb-2 flex w-full justify-between text-[13px]"><span className="font-semibold text-heading">{g.name}</span><span className="text-muted">{g.min ? "Required · " : ""}{groupRule(g)}</span></legend>
+            <div className="grid grid-cols-2 gap-2">
+              {g.options.map((op) => {
+                const on = picked[g.id]?.includes(op.id) ?? false;
+                return (
+                  <button key={op.id} type="button" disabled={!op.isAvailable} aria-pressed={on} onClick={() => toggle(g, op.id)} className={`flex items-center justify-between rounded-md px-3 py-2.5 text-sm ring-1 ring-inset disabled:opacity-40 ${on ? "bg-brand-soft font-medium ring-brand" : "ring-line-strong hover:bg-subtle"}`}>
+                    <span>{op.name}</span><span className="tabular-nums text-muted">{op.price ? `+${money(op.price, currency)}` : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        ))}
+        <Field id="opt-note" label="Note for the kitchen"><Input id="opt-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Less spicy" maxLength={200} /></Field>
+      </div>
+    </Dialog>
+  );
+}
+
+function GuestDialog({ order, onClose, onDone }: { order: Order; onClose: () => void; onDone: () => void }) {
+  const [v, setV] = useState({ name: order.customerName ?? "", phone: order.customerPhone ?? "" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function go() {
+    setBusy(true);
+    try {
+      await api(`/orders/${order.id}/customer`, { method: "POST", body: v });
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onClose={onClose} title={`Guest on order #${order.number}`} width={440} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} onClick={() => void go()}>Save</Button></>}>
+      <p className="mb-3 text-sm text-muted">Type a phone number to find a regular. New numbers are added to your customers.</p>
+      <div className="min-h-[220px]"><CustomerFields name={v.name} phone={v.phone} onChange={setV} autoFocus /></div>
+      {err && <p role="alert" className="mt-3 text-sm text-bad">{err}</p>}
+    </Dialog>
+  );
+}
+
+const VOID_REASONS = ["Guest changed their mind", "Entered by mistake", "Sold out", "Quality issue"];
+
+function VoidDialog({ item, onClose, onDone }: { item: Order["items"][number]; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState(VOID_REASONS[0]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function go() {
+    setBusy(true);
+    try {
+      await api(`/order-items/${item.id}/void`, { method: "POST", body: { reason } });
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog open onClose={onClose} title={`Remove ${item.quantity}× ${item.name}`} width={420} footer={<><Button onClick={onClose}>Keep it</Button><Button variant="danger" busy={busy} onClick={() => void go()}>Remove item</Button></>}>
+      <p className="mb-4 text-sm text-muted">{item.kotId ? "The kitchen sees it crossed out on the ticket." : "It comes off the order."} The removal is recorded with your name.</p>
+      <Field id="void-reason" label="Reason"><Select id="void-reason" value={reason} onChange={(e) => setReason(e.target.value)}>{VOID_REASONS.map((r) => <option key={r}>{r}</option>)}</Select></Field>
+      {err && <p role="alert" className="mt-3 text-sm text-bad">{err}</p>}
+    </Dialog>
+  );
+}
+
+export default function PosPage() {
+  return <Suspense fallback={<Skeleton className="h-96" />}><Pos /></Suspense>;
+}

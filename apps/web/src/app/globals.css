@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+/* Restrodine, same system as SparrowCodes: white surfaces, hairline dividers, native type, one brand blue for actions.
+   Layout rule: page title, stat labels and the first table column share one left edge. 8px spacing scale. */
+:root {
+  --bg: #ffffff;
+  --app: #f7f8fa;
+  --subtle: #f6f8fa;
+  --hover: #f0f3f6;
+  --line: #ebeef1;
+  --line-strong: #d5dbe1;
+  --heading: #1a1f36;
+  --ink: #353a44;
+  --muted: #687385;
+  --faint: #8792a2;
+  --brand: #0e7470;
+  --brand-hover: #0b5f5c;
+  --brand-ink: #ffffff;
+  --brand-soft: #e4f3f1;
+  --ok: #17734a;
+  --ok-soft: #e1f5e8;
+  --bad: #c0233c;
+  --bad-soft: #fde8eb;
+  --warn: #9c4a00;
+  --warn-soft: #fff1dc;
+  --neutral-soft: #ebeef1;
+  --code-bg: #0f1428;
+  --code-ink: #e3e8f4;
+  --code-dim: #7d87a6;
+  --shadow-control: 0 1px 1px rgb(64 68 82 / 0.08);
+  --shadow-pop: 0 0 0 1px rgb(64 68 82 / 0.08), 0 8px 24px rgb(64 68 82 / 0.12), 0 2px 6px rgb(64 68 82 / 0.06);
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 1px rgb(16 24 40 / 0.02);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151b;
+    --app: #0c0e12;
+    --subtle: #171b22;
+    --hover: #1a1f29;
+    --line: #232935;
+    --line-strong: #323a49;
+    --heading: #f1f3f7;
+    --ink: #d4d9e2;
+    --muted: #97a0b0;
+    --faint: #727b8c;
+    --brand: #4cc9bd;
+    --brand-hover: #6fd6cc;
+    --brand-ink: #0e1116;
+    --brand-soft: #0f2e2c;
+    --ok: #55c98a;
+    --ok-soft: #123222;
+    --bad: #ff7d8f;
+    --bad-soft: #3a1820;
+    --warn: #f3ab55;
+    --warn-soft: #34240f;
+    --neutral-soft: #232935;
+    --code-bg: #090c14;
+    --shadow-control: 0 1px 1px rgb(0 0 0 / 0.3);
+    --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.5);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-app: var(--app);
+  --color-subtle: var(--subtle);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-heading: var(--heading);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-neutral-soft: var(--neutral-soft);
+  --color-code-bg: var(--code-bg);
+  --color-code-ink: var(--code-ink);
+  --color-code-dim: var(--code-dim);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-brand: var(--font-geist-sans), sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --shadow-control: var(--shadow-control);
+  --shadow-pop: var(--shadow-pop);
+  --shadow-card: var(--shadow-card);
+}
+
+html { background: var(--bg); color: var(--ink); }
+body { font-family: var(--font-sans); font-size: 14px; line-height: 20px; letter-spacing: -0.006em; -webkit-font-smoothing: antialiased; font-feature-settings: "ss01", "cv11"; }
+h1, h2, h3 { color: var(--heading); text-wrap: balance; }
+/* Text selection: a translucent brand blue that reads on white, grey and tinted surfaces alike. */
+::selection { background: rgb(14 116 112 / 0.2); color: inherit; }
+@media (prefers-color-scheme: dark) { ::selection { background: rgb(76 201 189 / 0.3); } }
+/* Controls are not text to copy: dragging across the page should not paint button labels. */
+button, [role="tab"], [role="radio"] { -webkit-user-select: none; user-select: none; }
+/* Solid brand surfaces (primary buttons, badges on brand): keep selected text readable. */
+.bg-brand ::selection, .bg-brand::selection { background: rgb(255 255 255 / 0.3); color: var(--brand-ink); }
+/* Dark surfaces (code blocks, the closing banner): the light page selection would hide light text. */
+.bg-code-bg ::selection, .bg-code-bg::selection { background: rgb(125 140 255 / 0.38); color: #ffffff; }
+/* In the base layer so a component's outline-none utility can opt out (unlayered CSS would beat every utility). */
+@layer base { :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; } }
+.num { font-variant-numeric: tabular-nums; }
+
+/* Tables are flush with the page edge: first and last cells carry no outer padding. */
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th { height: 36px; padding: 0 16px; text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.data-table td { height: 44px; padding: 8px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.data-table th:first-child, .data-table td:first-child { padding-left: 0; }
+.data-table th:last-child, .data-table td:last-child { padding-right: 0; }
+.data-table tbody tr.is-link { cursor: pointer; }
+.data-table tbody tr.is-link:hover td { background: var(--subtle); }
+.data-table .r { text-align: right; }
+/* Inside a card, rows run edge to edge and the card's 20px gutter moves into the first and last cells. */
+.data-table.in-card th:first-child, .data-table.in-card td:first-child { padding-left: 20px; }
+.data-table.in-card th:last-child, .data-table.in-card td:last-child { padding-right: 20px; }
+.data-table.in-card th { background: var(--subtle); }
+.data-table.in-card tbody tr:last-child td { border-bottom: 0; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+@keyframes nav-pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.nav-pop { animation: nav-pop 0.14s ease-out both; }
+
+/* Printable pages (invoices): only the document, on white. */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+@keyframes sheet-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.guest-sheet { animation: sheet-up 0.18s ease-out; }
+@media (prefers-reduced-motion: reduce) { .guest-sheet { animation: none; } }
+
+@media print {
+  .no-print { display: none !important; }
+  html, body { background: #fff !important; }
+}
+
+/* Home page ticket rail: printed tickets with a torn bottom edge, sliding onto the rail once. */
+.rd-paper { -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 10px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 10px 100%; padding-bottom: 26px; }
+@keyframes rd-ticket-in { from { transform: translateX(56px); opacity: 0; } to { transform: none; opacity: 1; } }
+.rd-ticket { transform-origin: top center; animation: rd-ticket-in 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: calc(var(--i) * 90ms + 200ms); }
+@media (prefers-reduced-motion: reduce) { .rd-ticket { animation: none; } }
+@keyframes rd-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rd-fade { animation: rd-fade 0.22s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .rd-fade { animation: none; } }

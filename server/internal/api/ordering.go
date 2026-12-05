@@ -1,0 +1,792 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"restrodine/server/internal/billing"
+)
+
+// ---------------------------------------------------------------- staff: ordering settings
+
+var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+type orderingSettings struct {
+	Enabled       bool    `json:"enabled"`
+	PayMode       string  `json:"payMode"`
+	Takeaway      bool    `json:"takeaway"`
+	Accent        string  `json:"accent"`
+	Logo          *string `json:"logo"`
+	Cover         *string `json:"cover"`
+	Welcome       string  `json:"welcome"`
+	AskName       bool    `json:"askName"`
+	AskPhone      bool    `json:"askPhone"`
+	AutoAccept    bool    `json:"autoAccept"`
+	Gateway       *string `json:"gateway"`
+	GatewayPublic *string `json:"gatewayPublic"`
+	sealed        []byte
+}
+
+func (s *Server) loadOrdering(ctx context.Context, restaurantID string) (*orderingSettings, error) {
+	var o orderingSettings
+	err := s.DB.QueryRow(ctx, `SELECT enabled, pay_mode, takeaway, accent, logo, cover, welcome, ask_name, ask_phone, gateway, gateway_public, gateway_secret, auto_accept FROM ordering_settings WHERE restaurant_id=$1`, restaurantID).
+		Scan(&o.Enabled, &o.PayMode, &o.Takeaway, &o.Accent, &o.Logo, &o.Cover, &o.Welcome, &o.AskName, &o.AskPhone, &o.Gateway, &o.GatewayPublic, &o.sealed, &o.AutoAccept)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := s.DB.Exec(ctx, `INSERT INTO ordering_settings (restaurant_id) VALUES ($1) ON CONFLICT DO NOTHING`, restaurantID); err != nil {
+			return nil, err
+		}
+		return s.loadOrdering(ctx, restaurantID)
+	}
+	return &o, err
+}
+
+// guestGateway is how guests of this restaurant pay online: the restaurant's own Stripe or Razorpay
+// account, or the simulator outside production. ok is false when online payment isn't possible.
+func (s *Server) guestGateway(o *orderingSettings) (kind string, st *billing.Stripe, rp *billing.Razorpay, ok bool) {
+	if o.Gateway != nil && len(o.sealed) > 0 {
+		secret, err := s.open(o.sealed)
+		if err != nil {
+			log.Printf("guest gateway: %v", err)
+			return "", nil, nil, false
+		}
+		switch *o.Gateway {
+		case "stripe":
+			return "stripe", &billing.Stripe{Secret: secret}, nil, true
+		case "razorpay":
+			if o.GatewayPublic != nil {
+				return "razorpay", nil, &billing.Razorpay{KeyID: *o.GatewayPublic, KeySecret: secret}, true
+			}
+		}
+	}
+	if !s.Cfg.Production() {
+		return "simulator", nil, nil, true
+	}
+	return "", nil, nil, false
+}
+
+func (s *Server) getOrdering(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	o, err := s.loadOrdering(r.Context(), t.RestaurantID)
+	if err != nil {
+		return err
+	}
+	kind, _, _, online := s.guestGateway(o)
+	return ok(w, map[string]any{
+		"settings": o, "logoUrl": mediaURL(o.Logo), "coverUrl": mediaURL(o.Cover), "hasSecret": len(o.sealed) > 0,
+		"onlinePayments": online && t.Has("online_payments"), "gatewayInUse": kind, "slug": t.Slug,
+		"planHasOnlinePayments": t.Has("online_payments"), "planHasWaiter": t.Has("waiter_requests"),
+	})
+}
+
+func (s *Server) putOrdering(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	ctx := r.Context()
+	var b struct {
+		orderingSettings
+		GatewaySecret *string `json:"gatewaySecret"` // write-only; empty string removes it
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	if b.PayMode != "later" && b.PayMode != "now" && b.PayMode != "either" {
+		return invalid("payMode", "Choose when guests pay.")
+	}
+	if b.PayMode != "later" && !t.Has("online_payments") {
+		return Err(403, "feature_unavailable", "Your plan doesn't include online payments from guests.")
+	}
+	if !hexColor.MatchString(b.Accent) {
+		return invalid("accent", "Use a colour like #0e7470.")
+	}
+	if len(b.Welcome) > 300 {
+		return invalid("welcome", "Keep the welcome note under 300 characters.")
+	}
+	var err error
+	if b.Logo, err = s.checkMedia("logo", b.Logo); err != nil {
+		return err
+	}
+	if b.Cover, err = s.checkMedia("cover", b.Cover); err != nil {
+		return err
+	}
+	if b.Gateway != nil && *b.Gateway == "" {
+		b.Gateway = nil
+	}
+	if b.Gateway != nil && *b.Gateway != "stripe" && *b.Gateway != "razorpay" {
+		return invalid("gateway", "Choose Stripe or Razorpay.")
+	}
+	pub := nullable(trim(b.GatewayPublic))
+	if b.Gateway != nil && *b.Gateway == "razorpay" && pub == nil {
+		return invalid("gatewayPublic", "Enter your Razorpay key id.")
+	}
+	if b.Gateway != nil && *b.Gateway == "stripe" {
+		pub = nil
+	}
+	if b.Gateway == nil {
+		pub = nil
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE ordering_settings SET enabled=$2, pay_mode=$3, takeaway=$4, accent=$5, logo=$6, cover=$7, welcome=$8, ask_name=$9, ask_phone=$10, gateway=$11, gateway_public=$12, auto_accept=$13, updated_at=now() WHERE restaurant_id=$1`,
+		t.RestaurantID, b.Enabled, b.PayMode, b.Takeaway, strings.ToLower(b.Accent), b.Logo, b.Cover, strings.TrimSpace(b.Welcome), b.AskName, b.AskPhone, b.Gateway, pub, b.AutoAccept); err != nil {
+		return err
+	}
+	switch {
+	case b.Gateway == nil:
+		_, err = s.DB.Exec(ctx, `UPDATE ordering_settings SET gateway_secret=NULL WHERE restaurant_id=$1`, t.RestaurantID)
+	case b.GatewaySecret != nil && strings.TrimSpace(*b.GatewaySecret) != "":
+		sec := strings.TrimSpace(*b.GatewaySecret)
+		if *b.Gateway == "stripe" && !strings.HasPrefix(sec, "sk_") && !strings.HasPrefix(sec, "rk_") {
+			return invalid("gatewaySecret", "A Stripe secret key starts with sk_ or rk_.")
+		}
+		sealed, err := s.seal(sec)
+		if err != nil {
+			return err
+		}
+		_, err = s.DB.Exec(ctx, `UPDATE ordering_settings SET gateway_secret=$2 WHERE restaurant_id=$1`, t.RestaurantID, sealed)
+		if err != nil {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+	u := userOf(r)
+	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "ordering.updated", map[string]any{"enabled": b.Enabled, "payMode": b.PayMode, "gateway": b.Gateway})
+	return ok(w, map[string]any{"ok": true})
+}
+
+// ---------------------------------------------------------------- guests: the menu
+
+type guestPlace struct {
+	RestaurantID string
+	Name         string
+	Slug         string
+	Currency     string
+	Timezone     string
+	Status       string
+	Address      *string
+	Phone        *string
+	Features     []string
+	BranchID     string
+	TableID      *string
+	TableName    *string
+	Settings     *orderingSettings
+	Delivery     *deliverySettings
+	Kiosk        *kioskInfo // set when the order comes from a self-order kiosk
+}
+
+// deliveryOpen: guests on the restaurant's link (no table) can ask for delivery.
+func (g *guestPlace) deliveryOpen() bool {
+	return g.Kiosk == nil && g.TableID == nil && g.has("delivery") && g.Delivery != nil && g.Delivery.Enabled
+}
+
+func (g *guestPlace) has(f string) bool { return slices.Contains(g.Features, f) }
+
+// live: the restaurant is open for business on the platform (not suspended or expired).
+func (g *guestPlace) live() bool {
+	return g.Status == "trialing" || g.Status == "active" || g.Status == "past_due"
+}
+
+// orderingOpen says whether a guest can order here now, and if not, why (in words for the guest).
+func (g *guestPlace) orderingOpen() (bool, string) {
+	if g.Kiosk != nil {
+		if !g.live() || !g.has("kiosk") || !g.Kiosk.Active {
+			return false, "This screen isn't taking orders. Please order at the counter."
+		}
+		return true, ""
+	}
+	switch {
+	case !g.live() || !g.has("qr_ordering"):
+		return false, "Ordering from your phone isn't available here. Please order with your server."
+	case !g.Settings.Enabled:
+		return false, "Ordering from your phone is paused right now. Please order with your server."
+	case g.TableID == nil && !g.Settings.Takeaway && !g.deliveryOpen():
+		return false, "Scan the QR code on your table to order."
+	}
+	return true, ""
+}
+
+// findPlace resolves /r/{slug}?t={table token}. A wrong token is treated as no table.
+func (s *Server) findPlace(ctx context.Context, slug, token string) (*guestPlace, error) {
+	var g guestPlace
+	err := s.DB.QueryRow(ctx, `SELECT re.id, re.name, re.slug, re.currency, re.timezone, re.status, re.address, re.phone, p.features,
+			(SELECT id FROM branches WHERE restaurant_id=re.id ORDER BY is_default DESC, created_at LIMIT 1)
+		FROM restaurants re JOIN plans p ON p.id=re.plan_id WHERE re.slug=$1`, slug).
+		Scan(&g.RestaurantID, &g.Name, &g.Slug, &g.Currency, &g.Timezone, &g.Status, &g.Address, &g.Phone, &g.Features, &g.BranchID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!g.live() || !g.has("menu"))) {
+		return nil, Err(404, "not_found", "This menu isn't available.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		var id, name, branch string
+		err := s.DB.QueryRow(ctx, `SELECT id, name, branch_id FROM tables WHERE qr_token=$1 AND restaurant_id=$2 AND is_active`, token, g.RestaurantID).Scan(&id, &name, &branch)
+		if err == nil {
+			g.TableID, g.TableName, g.BranchID = &id, &name, branch
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+	}
+	if g.Settings, err = s.loadOrdering(ctx, g.RestaurantID); err != nil {
+		return nil, err
+	}
+	if g.Delivery, err = loadDelivery(ctx, s.DB, g.RestaurantID); err != nil {
+		return nil, err
+	}
+	return &g, nil
+}
+
+func (s *Server) guestMenu(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	g, err := s.findPlace(ctx, r.PathValue("slug"), r.URL.Query().Get("t"))
+	if err != nil {
+		return err
+	}
+	cats, groups, err := s.loadMenu(ctx, g.RestaurantID, true)
+	if err != nil {
+		return err
+	}
+	now := localNow(g.Timezone)
+	shown := []*categoryOut{}
+	for _, c := range cats {
+		if openNow(c.AvailableFrom, c.AvailableTo, now) && len(c.Items) > 0 {
+			shown = append(shown, c)
+		}
+	}
+	open, reason := g.orderingOpen()
+	_, _, _, online := s.guestGateway(g.Settings)
+	online = online && g.has("online_payments") && g.Settings.PayMode != "later"
+	payMode := g.Settings.PayMode
+	if !online {
+		payMode = "later"
+	}
+	booking := false
+	if g.TableID == nil && g.has("reservations") {
+		if rs, err := loadResSettings(ctx, s.DB, g.RestaurantID); err == nil {
+			booking = rs.Online
+		}
+	}
+	return ok(w, map[string]any{
+		"booking": booking,
+		"restaurant": map[string]any{"name": g.Name, "slug": g.Slug, "currency": g.Currency, "address": g.Address, "phone": g.Phone,
+			"logoUrl": mediaURL(g.Settings.Logo), "coverUrl": mediaURL(g.Settings.Cover), "accent": g.Settings.Accent, "welcome": g.Settings.Welcome},
+		"table": g.TableName,
+		"ordering": map[string]any{"open": open, "reason": reason, "payMode": payMode, "askName": g.Settings.AskName, "askPhone": g.Settings.AskPhone, "waiter": g.TableID != nil && g.has("waiter_requests"),
+			"takeaway": g.TableID == nil && g.Settings.Takeaway, "delivery": deliveryOut(g)},
+		"categories": shown, "groups": groups,
+	})
+}
+
+// ---------------------------------------------------------------- guests: placing an order
+
+type cartLine struct {
+	ItemID    string   `json:"itemId"`
+	VariantID string   `json:"variantId"`
+	Options   []string `json:"options"`
+	Quantity  int      `json:"quantity"`
+	Note      string   `json:"note"`
+}
+
+type pricedLine struct {
+	ItemID    string
+	Name      string
+	Variant   *string
+	Modifiers []map[string]any
+	Unit      int64
+	Quantity  int
+	Note      *string
+	Total     int64
+}
+
+func (s *Server) priceCart(ctx context.Context, g *guestPlace, lines []cartLine) ([]pricedLine, int64, error) {
+	return s.priceLines(ctx, g.RestaurantID, g.Timezone, lines, true)
+}
+
+func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	// A kiosk is one device taking every walk-in's order, so it is limited per kiosk rather than per address.
+	kioskToken := r.PathValue("token")
+	if kioskToken == "" {
+		if err := s.rateLimit("order:"+clientIP(r), 12, 10*time.Minute); err != nil {
+			return err
+		}
+	} else if err := s.rateLimit("kiosk:"+kioskToken, 120, 10*time.Minute); err != nil {
+		return err
+	}
+	var b struct {
+		EatHere   bool       `json:"eatHere"` // kiosk: eat in rather than take away
+		Table     string     `json:"table"`
+		Items     []cartLine `json:"items"`
+		Name      string     `json:"name"`
+		Phone     string     `json:"phone"`
+		Note      string     `json:"note"`
+		PayOnline bool       `json:"payOnline"`
+		Delivery  bool       `json:"delivery"`
+		Address   string     `json:"address"`
+		Landmark  string     `json:"landmark"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	var g *guestPlace
+	var err error
+	if kioskToken != "" {
+		g, err = s.findKiosk(ctx, kioskToken)
+		b.Delivery = false
+	} else {
+		g, err = s.findPlace(ctx, r.PathValue("slug"), b.Table)
+	}
+	if err != nil {
+		return err
+	}
+	if open, reason := g.orderingOpen(); !open {
+		return Err(409, "ordering_closed", reason)
+	}
+	b.Address, b.Landmark = strings.TrimSpace(b.Address), strings.TrimSpace(b.Landmark)
+	if b.Delivery {
+		if !g.deliveryOpen() {
+			return Err(409, "ordering_closed", "This restaurant isn't delivering right now.")
+		}
+		if strings.TrimSpace(b.Name) == "" {
+			return invalid("name", "Tell us your name for the driver.")
+		}
+		if normPhone(b.Phone) == "" {
+			return invalid("phone", "Enter your phone number so the driver can reach you.")
+		}
+		if len(b.Address) < 5 || len(b.Address) > 300 || len(b.Landmark) > 120 {
+			return invalid("address", "Enter your full address.")
+		}
+	} else if g.Kiosk == nil && g.TableID == nil && !g.Settings.Takeaway {
+		return Err(409, "ordering_closed", "This restaurant takes delivery orders here. Choose delivery.")
+	}
+	name, phone := strings.TrimSpace(b.Name), strings.TrimSpace(b.Phone)
+	if g.Kiosk != nil && name == "" {
+		return invalid("name", "Type your name so we can call you when it's ready.")
+	}
+	if g.Settings.AskName && name == "" {
+		return invalid("name", "Tell us your name so we can call you.")
+	}
+	if g.Settings.AskPhone && len(phone) < 6 {
+		return invalid("phone", "Enter your phone number.")
+	}
+	if len(name) > 60 || len(phone) > 20 || len(b.Note) > 300 {
+		return invalid("note", "Keep it shorter.")
+	}
+	_, _, _, online := s.guestGateway(g.Settings)
+	online = online && g.has("online_payments")
+	payOnline := false
+	switch {
+	case g.Kiosk != nil:
+		// A kiosk either takes card or UPI on screen, or sends every guest to the counter to pay.
+		payOnline = online && g.Kiosk.PayOnline && b.PayOnline
+	case g.Settings.PayMode == "now":
+		payOnline = online
+	case g.Settings.PayMode == "either":
+		payOnline = online && b.PayOnline
+	}
+	lines, subtotal, err := s.priceCart(ctx, g, b.Items)
+	if err != nil {
+		return err
+	}
+	if room, err := s.orderRoom(ctx, g.RestaurantID); err != nil {
+		return err
+	} else if !room {
+		return Err(409, "ordering_closed", "This restaurant can't take more phone orders this month. Please order with your server.")
+	}
+	typ := "dine_in"
+	if g.Kiosk != nil {
+		if !b.EatHere || !g.Kiosk.DineIn {
+			typ = "takeaway"
+		}
+	} else if g.TableID == nil {
+		typ = "takeaway"
+		if b.Delivery {
+			typ = "delivery"
+			if subtotal < g.Delivery.MinOrder {
+				return invalid("items", "The minimum for delivery is "+formatMinor(g.Delivery.MinOrder, g.Currency)+".")
+			}
+		}
+	}
+	token := randomToken(18)
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	number, err := nextNumber(ctx, tx, "order_counters", g.RestaurantID, g.Timezone)
+	if err != nil {
+		return err
+	}
+	var orderID string
+	var cust, dstatus *string
+	if g.has("customers") || typ == "delivery" {
+		if cust, err = linkCustomer(ctx, tx, g.RestaurantID, name, phone); err != nil {
+			return err
+		}
+	}
+	if typ == "delivery" {
+		p := "pending"
+		dstatus = &p
+		if err := rememberAddress(ctx, tx, cust, b.Address, b.Landmark); err != nil {
+			return err
+		}
+	}
+	source := "qr"
+	var kioskID *string
+	if typ == "delivery" {
+		source = "online"
+	}
+	if g.Kiosk != nil {
+		source, kioskID = "kiosk", &g.Kiosk.ID
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO orders (restaurant_id, branch_id, table_id, table_name, number, source, type, status, customer_name, customer_phone, note, subtotal, total, currency, guest_token, pay_online, payment_status, awaiting_payment,
+			customer_id, delivery_status, delivery_address, delivery_landmark, kiosk_id)
+		VALUES ($1,$2,$3,$4,$5,$15,$6,'placed',$7,$8,$9,$10,$10,$11,$12,$13, CASE WHEN $13 THEN 'pending' ELSE 'unpaid' END, $13, $14, $16, $17, $18, $19) RETURNING id`,
+		g.RestaurantID, g.BranchID, g.TableID, g.TableName, number, typ, nullable(name), nullable(phone), nullable(b.Note), subtotal, g.Currency, token, payOnline,
+		cust, source, dstatus, nullable(b.Address), nullable(b.Landmark), kioskID).Scan(&orderID)
+	if err != nil {
+		return err
+	}
+	if err := insertLines(ctx, tx, orderID, lines); err != nil {
+		return err
+	}
+	// Taxes and service charge are now on the order; the guest pays that total.
+	var total int64
+	if err := tx.QueryRow(ctx, `SELECT total FROM orders WHERE id=$1`, orderID).Scan(&total); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO order_events (order_id, status) VALUES ($1,'placed')`, orderID); err != nil {
+		return err
+	}
+	// With auto-accept, an order that isn't waiting for an online payment goes straight to the kitchen.
+	if !payOnline {
+		if err := autoAccept(ctx, tx, orderID, g.Settings.AutoAccept && g.has("kot")); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.notify(ctx, Event{RestaurantID: g.RestaurantID, BranchID: g.BranchID, Kind: "order", ID: orderID})
+	out := map[string]any{"token": token, "number": number}
+	if payOnline {
+		co, err := s.startGuestPayment(ctx, g, orderID, token, total)
+		if err != nil {
+			// The order stands; the guest can pay from the order page or at the table.
+			log.Printf("guest payment start: %v", err)
+		} else {
+			out["payment"] = co
+		}
+	}
+	return ok(w, out)
+}
+
+// autoAccept sends a placed guest order to the kitchen when the restaurant accepts orders automatically.
+func autoAccept(ctx context.Context, q dbtx, orderID string, on bool) error {
+	if !on {
+		return nil
+	}
+	tag, err := q.Exec(ctx, `UPDATE orders SET status='accepted', awaiting_payment=false WHERE id::text=$1 AND status='placed'`, orderID)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	if _, err := sendKOT(ctx, q, orderID, nil); err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `INSERT INTO order_events (order_id, status) VALUES ($1::uuid,'accepted')`, orderID)
+	return err
+}
+
+// ---------------------------------------------------------------- guests: paying online
+
+type guestCheckout struct {
+	Gateway  string                 `json:"gateway"`
+	URL      string                 `json:"url,omitempty"`
+	Razorpay *billing.RazorpayOrder `json:"razorpay,omitempty"`
+}
+
+func (s *Server) startGuestPayment(ctx context.Context, g *guestPlace, orderID, token string, amount int64) (*guestCheckout, error) {
+	kind, st, rp, ok := s.guestGateway(g.Settings)
+	if !ok || !g.has("online_payments") {
+		return nil, Err(409, "no_online_payment", "Online payment isn't available here. Please pay at the counter.")
+	}
+	var payID string
+	if err := s.DB.QueryRow(ctx, `INSERT INTO guest_payments (order_id, restaurant_id, amount, currency, gateway, status) VALUES ($1,$2,$3,$4,$5,'pending') RETURNING id`, orderID, g.RestaurantID, amount, g.Currency, kind).Scan(&payID); err != nil {
+		return nil, err
+	}
+	// A kiosk comes back to its own screen, which shows the order number; a phone goes to the order page.
+	orderURL, sep := s.Cfg.WebURL+"/r/"+g.Slug+"/order/"+token, "?"
+	if g.Kiosk != nil {
+		orderURL, sep = s.Cfg.WebURL+"/kiosk/"+g.Kiosk.Token+"?order="+token, "&"
+	}
+	req := billing.Request{PaymentID: payID, Amount: amount, Currency: g.Currency, Description: g.Name + " order", SuccessURL: orderURL + sep + "paid=1", CancelURL: orderURL}
+	var co *billing.Checkout
+	var err error
+	switch kind {
+	case "stripe":
+		co, err = st.Checkout(ctx, req)
+	case "razorpay":
+		co, err = rp.Checkout(ctx, req)
+	default:
+		co = &billing.Checkout{Gateway: "simulator", URL: orderURL + sep + "simulate=" + payID, Ref: "sim_" + payID}
+	}
+	if err != nil {
+		_, _ = s.DB.Exec(ctx, `UPDATE guest_payments SET status='failed' WHERE id=$1`, payID)
+		return nil, Err(502, "gateway_error", "The payment page didn't open. Try again, or pay at the counter.")
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE guest_payments SET gateway_ref=$2 WHERE id=$1`, payID, co.Ref); err != nil {
+		return nil, err
+	}
+	if _, err := s.DB.Exec(ctx, `UPDATE orders SET payment_status='pending', pay_online=true, updated_at=now() WHERE id=$1 AND payment_status='unpaid'`, orderID); err != nil {
+		return nil, err
+	}
+	return &guestCheckout{Gateway: co.Gateway, URL: co.URL, Razorpay: co.Razorpay}, nil
+}
+
+// settleGuest marks a guest payment and its order paid. Safe to call twice.
+func (s *Server) settleGuest(ctx context.Context, payID, gatewayPayment string) error {
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var orderID, restaurantID, status string
+	if err := tx.QueryRow(ctx, `SELECT order_id, restaurant_id, status FROM guest_payments WHERE id::text=$1 FOR UPDATE`, payID).Scan(&orderID, &restaurantID, &status); err != nil {
+		return err
+	}
+	if status == "paid" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE guest_payments SET status='paid', paid_at=now(), gateway_payment=$2 WHERE id::text=$1`, payID, gatewayPayment); err != nil {
+		return err
+	}
+	var branch string
+	var amount int64
+	if err := tx.QueryRow(ctx, `SELECT o.branch_id, gp.amount FROM orders o JOIN guest_payments gp ON gp.order_id=o.id WHERE gp.id::text=$1`, payID).Scan(&branch, &amount); err != nil {
+		return err
+	}
+	session, err := openSession(ctx, tx, branch, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO order_payments (restaurant_id, branch_id, order_id, session_id, kind, method, amount, reference) VALUES ($1,$2,$3,$4,'payment','online',$5,$6)`,
+		restaurantID, branch, orderID, session, amount, nullable(gatewayPayment)); err != nil {
+		return err
+	}
+	if err := refreshPayment(ctx, tx, orderID); err != nil {
+		return err
+	}
+	// Paid: the kitchen can start, if the restaurant accepts orders automatically.
+	var auto bool
+	var feats []string
+	if err := tx.QueryRow(ctx, `SELECT os.auto_accept, p.features FROM ordering_settings os JOIN restaurants re ON re.id=os.restaurant_id JOIN plans p ON p.id=re.plan_id WHERE os.restaurant_id=$1`, restaurantID).Scan(&auto, &feats); err != nil {
+		return err
+	}
+	if err := autoAccept(ctx, tx, orderID, auto && slices.Contains(feats, "kot")); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.notify(ctx, Event{RestaurantID: restaurantID, BranchID: branch, Kind: "order", ID: orderID})
+	return nil
+}
+
+type guestOrder struct {
+	ID, RestaurantID, Slug, BranchID string
+	Settings                         *orderingSettings
+	Features                         []string
+	Name, Currency, Timezone, Status string
+	Total                            int64
+	PaymentStatus                    string
+}
+
+func (s *Server) findGuestOrder(ctx context.Context, token string) (*guestOrder, error) {
+	var o guestOrder
+	err := s.DB.QueryRow(ctx, `SELECT o.id, o.restaurant_id, re.slug, o.branch_id, re.name, o.currency, re.timezone, o.status, o.total, o.payment_status, p.features
+		FROM orders o JOIN restaurants re ON re.id=o.restaurant_id JOIN plans p ON p.id=re.plan_id WHERE o.guest_token=$1`, token).
+		Scan(&o.ID, &o.RestaurantID, &o.Slug, &o.BranchID, &o.Name, &o.Currency, &o.Timezone, &o.Status, &o.Total, &o.PaymentStatus, &o.Features)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, Err(404, "not_found", "We couldn't find this order.")
+	}
+	if err != nil {
+		return nil, err
+	}
+	o.Settings, err = s.loadOrdering(ctx, o.RestaurantID)
+	return &o, err
+}
+
+// guestOrderView is the guest's live order page. A pending Stripe payment is checked with Stripe here,
+// so it completes even without a webhook.
+func (s *Server) guestOrderView(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	o, err := s.findGuestOrder(ctx, r.PathValue("token"))
+	if err != nil {
+		return err
+	}
+	if o.PaymentStatus == "pending" {
+		var payID, gw string
+		var ref *string
+		err := s.DB.QueryRow(ctx, `SELECT id, gateway, gateway_ref FROM guest_payments WHERE order_id=$1 AND status='pending' ORDER BY created_at DESC LIMIT 1`, o.ID).Scan(&payID, &gw, &ref)
+		if err == nil && gw == "stripe" && ref != nil {
+			if _, st, _, ok := s.guestGateway(o.Settings); ok && st != nil {
+				if paid, intent, err := st.SessionPaid(ctx, *ref); err == nil && paid {
+					_ = s.settleGuest(ctx, payID, intent)
+					o.PaymentStatus = "paid"
+				}
+			}
+		}
+	}
+	var number int
+	var table, name *string
+	var subtotal int64
+	var created time.Time
+	var typ string
+	var reason, dstatus, daddr, driver *string
+	if err := s.DB.QueryRow(ctx, `SELECT o.number, o.table_name, o.customer_name, o.subtotal, o.created_at, o.type, o.payment_status, o.cancel_reason, o.delivery_status, o.delivery_address, d.name
+		FROM orders o LEFT JOIN drivers d ON d.id=o.driver_id WHERE o.id=$1`, o.ID).Scan(&number, &table, &name, &subtotal, &created, &typ, &o.PaymentStatus, &reason, &dstatus, &daddr, &driver); err != nil {
+		return err
+	}
+	bill, err := loadBill(ctx, s.DB, o.ID)
+	if err != nil {
+		return err
+	}
+	bill.Payments = nil // guests see the charges, not who took which payment
+	items, err := s.orderItems(ctx, o.ID, false)
+	if err != nil {
+		return err
+	}
+	_, _, _, online := s.guestGateway(o.Settings)
+	canPay := online && slices.Contains(o.Features, "online_payments") && o.Settings.PayMode != "later" && o.PaymentStatus != "paid" && o.Status != "cancelled"
+	return ok(w, map[string]any{
+		"number": number, "status": o.Status, "type": typ, "table": table, "name": name, "items": items, "subtotal": subtotal, "total": o.Total, "bill": bill,
+		"delivery": map[string]any{"status": dstatus, "address": daddr, "driver": driver},
+		"currency": o.Currency, "paymentStatus": o.PaymentStatus, "createdAt": created, "canPay": canPay, "cancelReason": reason,
+		"simulator":  !s.Cfg.Production(),
+		"restaurant": map[string]any{"name": o.Name, "slug": o.Slug, "accent": o.Settings.Accent, "logoUrl": mediaURL(o.Settings.Logo)},
+	})
+}
+
+func (s *Server) guestPay(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	if err := s.rateLimit("gpay:"+clientIP(r), 20, 10*time.Minute); err != nil {
+		return err
+	}
+	o, err := s.findGuestOrder(ctx, r.PathValue("token"))
+	if err != nil {
+		return err
+	}
+	if o.PaymentStatus == "paid" || o.Status == "cancelled" {
+		return Err(409, "not_payable", "This order doesn't need paying.")
+	}
+	g, err := s.findPlace(ctx, o.Slug, "")
+	if err != nil {
+		return err
+	}
+	if g.Settings.PayMode == "later" {
+		return Err(409, "no_online_payment", "Please pay at the counter.")
+	}
+	_, _ = s.DB.Exec(ctx, `UPDATE guest_payments SET status='failed' WHERE order_id=$1 AND status='pending'`, o.ID)
+	co, err := s.startGuestPayment(ctx, g, o.ID, r.PathValue("token"), o.Total)
+	if err != nil {
+		return err
+	}
+	return ok(w, co)
+}
+
+func (s *Server) guestRazorpayVerify(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	o, err := s.findGuestOrder(ctx, r.PathValue("token"))
+	if err != nil {
+		return err
+	}
+	var b struct{ OrderID, RazorpayPaymentID, Signature string }
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	var payID string
+	if err := s.DB.QueryRow(ctx, `SELECT id FROM guest_payments WHERE order_id=$1 AND gateway='razorpay' AND gateway_ref=$2`, o.ID, b.OrderID).Scan(&payID); err != nil {
+		return Err(400, "invalid_signature", "We couldn't confirm this payment. Show this screen to your server.")
+	}
+	_, _, rp, usable := s.guestGateway(o.Settings)
+	if !usable || rp == nil || !rp.VerifyPayment(b.OrderID, b.RazorpayPaymentID, b.Signature) {
+		return Err(400, "invalid_signature", "We couldn't confirm this payment. Show this screen to your server.")
+	}
+	if err := s.settleGuest(ctx, payID, b.RazorpayPaymentID); err != nil {
+		return err
+	}
+	return ok(w, map[string]any{"paymentStatus": "paid"})
+}
+
+// guestSimulate completes a test payment. It doesn't exist in production.
+func (s *Server) guestSimulate(w http.ResponseWriter, r *http.Request) error {
+	if s.Cfg.Production() {
+		return notFound("That page")
+	}
+	ctx := r.Context()
+	o, err := s.findGuestOrder(ctx, r.PathValue("token"))
+	if err != nil {
+		return err
+	}
+	var b struct{ PaymentID, Outcome string }
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	var gw, status string
+	if err := s.DB.QueryRow(ctx, `SELECT gateway, status FROM guest_payments WHERE id::text=$1 AND order_id=$2`, b.PaymentID, o.ID).Scan(&gw, &status); err != nil {
+		return err
+	}
+	if gw != "simulator" || status != "pending" {
+		return Err(409, "not_pending", "This test payment is already finished.")
+	}
+	if b.Outcome == "paid" {
+		if err := s.settleGuest(ctx, b.PaymentID, "sim_"+randomToken(6)); err != nil {
+			return err
+		}
+	} else {
+		_, _ = s.DB.Exec(ctx, `UPDATE guest_payments SET status='failed' WHERE id::text=$1`, b.PaymentID)
+		_, _ = s.DB.Exec(ctx, `UPDATE orders SET payment_status='unpaid' WHERE id=$1 AND payment_status='pending'`, o.ID)
+	}
+	return ok(w, map[string]any{"ok": true})
+}
+
+// ---------------------------------------------------------------- guests: calling a waiter
+
+func (s *Server) callWaiter(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	if err := s.rateLimit("waiter:"+clientIP(r), 10, 10*time.Minute); err != nil {
+		return err
+	}
+	var b struct{ Table, Kind string }
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	if b.Kind != "waiter" && b.Kind != "bill" && b.Kind != "water" {
+		return invalid("kind", "Choose what you need.")
+	}
+	g, err := s.findPlace(ctx, r.PathValue("slug"), b.Table)
+	if err != nil {
+		return err
+	}
+	if g.TableID == nil || !g.has("waiter_requests") {
+		return Err(409, "unavailable", "Please wave to your server.")
+	}
+	// The same request from the same table within two minutes is the same request.
+	var id string
+	err = s.DB.QueryRow(ctx, `SELECT id FROM waiter_requests WHERE table_id=$1 AND kind=$2 AND status='open' AND created_at > now() - interval '2 minutes'`, g.TableID, b.Kind).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := s.DB.QueryRow(ctx, `INSERT INTO waiter_requests (restaurant_id, branch_id, table_id, table_name, kind) VALUES ($1,$2,$3,$4,$5) RETURNING id`, g.RestaurantID, g.BranchID, g.TableID, *g.TableName, b.Kind).Scan(&id); err != nil {
+			return err
+		}
+		s.notify(ctx, Event{RestaurantID: g.RestaurantID, BranchID: g.BranchID, Kind: "waiter", ID: id})
+	} else if err != nil {
+		return err
+	}
+	return ok(w, map[string]any{"ok": true})
+}
