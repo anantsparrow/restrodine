@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
+import { company } from "@/lib/company";
 import { Logo } from "./logo";
 
 /** Signed in on this browser. Only the cookie is checked: a stale one lands on /app, which signs them out. */
@@ -38,7 +39,7 @@ export async function SiteFooter() {
   return (
     <footer className="border-t border-line">
       <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-4 px-6 py-8 text-[13px] text-muted">
-        <span className="flex items-center gap-3"><Logo size={20} /><span>© {new Date().getFullYear()}</span></span>
+        <span className="flex items-center gap-3"><Logo size={20} /><span>© {new Date().getFullYear()} · A product of {company().legalName}</span></span>
         <nav className="flex flex-wrap gap-x-5 gap-y-2">
           <Link href="/pricing" className="hover:text-heading">Pricing</Link>
           <Link href="/switch" className="hover:text-heading">Switching</Link>
