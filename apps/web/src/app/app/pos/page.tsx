@@ -621,7 +621,8 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
             <div className="space-y-2">
               <div className="flex gap-2">
                 {o.status === "placed" && <Button variant="primary" size="lg" className="flex-1" onClick={() => void status("accepted", "Accepted and sent to the kitchen")}>Accept</Button>}
-                {o.status === "ready" && <Button variant="primary" size="lg" className="flex-1" onClick={() => void status("served", "Marked served")}>Served</Button>}
+                {o.status === "ready" && <Button variant="primary" size="lg" className="flex-1 whitespace-nowrap" onClick={() => void status("served", "Marked served")}>Served</Button>}
+                {canPay && bill.balance > 0 && (o.status === "placed" || o.status === "ready") && <Button size="lg" className="flex-1 whitespace-nowrap" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment</Button>}
                 {canPay && bill.balance > 0 && o.status !== "placed" && o.status !== "ready" && (
                   <Button variant="primary" size="lg" className="flex-1" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment · {money(bill.balance, cur, { exact: true })}</Button>
                 )}
@@ -630,9 +631,8 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
                 )}
               </div>
               <div className="flex gap-2">
-                <Button className="flex-1" onClick={() => void printBill(o.id).then((m) => toast(m))}><IconPrint />Print bill</Button>
-                {canDiscount && bill.paid === 0 && (!bill.billNo || canCancel) && <Button className="flex-1" onClick={() => setDialog("discount")}>{bill.discountKind ? "Edit discount" : "Discount"}</Button>}
-                {canPay && bill.balance > 0 && (o.status === "placed" || o.status === "ready") && <Button className="flex-1" onClick={() => { setChange(0); setDialog("pay"); }}>Take payment</Button>}
+                <Button className="flex-1 whitespace-nowrap" onClick={() => void printBill(o.id).then((m) => toast(m))}><IconPrint />Print bill</Button>
+                {canDiscount && bill.paid === 0 && (!bill.billNo || canCancel) && <Button className="flex-1 whitespace-nowrap" onClick={() => setDialog("discount")}>{bill.discountKind ? "Edit discount" : "Discount"}</Button>}
                 <Menu label="More bill actions" items={[
                   ...(o.type === "dine_in" && o.status !== "placed" && !o.awaitingPayment ? [{ label: "Move or merge table", onSelect: () => setDialog("move") }] : []),
                   ...(o.status !== "placed" && !o.awaitingPayment && !bill.complimentary && o.items.filter((i) => !i.voided).reduce((n, i) => n + i.quantity, 0) > 1 ? [{ label: "Split the bill", onSelect: () => setDialog("split") }] : []),
@@ -648,8 +648,8 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
               <p className="text-center text-sm text-muted">This order is {o!.status === "cancelled" ? "cancelled" : "closed"}{bill.billNo ? ` · Bill ${bill.billNo}` : ""}.</p>
               {o!.status === "completed" && (
                 <div className="flex gap-2">
-                  <Button className="flex-1" onClick={() => void printBill(o!.id).then((m) => toast(m))}><IconPrint />Reprint bill</Button>
-                  {canCash && canCancel && bill.paid > 0 && <Button className="flex-1" onClick={() => setDialog("refund")}>Refund</Button>}
+                  <Button className="flex-1 whitespace-nowrap" onClick={() => void printBill(o!.id).then((m) => toast(m))}><IconPrint />Reprint bill</Button>
+                  {canCash && canCancel && bill.paid > 0 && <Button className="flex-1 whitespace-nowrap" onClick={() => setDialog("refund")}>Refund</Button>}
                 </div>
               )}
             </div>
