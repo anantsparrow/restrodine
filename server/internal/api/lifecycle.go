@@ -13,6 +13,8 @@ func (s *Server) RunLifecycle(ctx context.Context) {
 	defer t.Stop()
 	for {
 		s.lifecycleOnce(ctx)
+		s.billingNotices(ctx)
+		s.reconcilePayU(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -32,6 +34,9 @@ func (s *Server) lifecycleOnce(ctx context.Context) {
 		{"period lapsed", `UPDATE restaurants SET status='past_due' WHERE status='active' AND current_period_end < now() RETURNING id`},
 		{"grace over", `UPDATE restaurants SET status='expired' WHERE status='past_due' AND current_period_end + make_interval(days => $1) < now() RETURNING id`},
 	}
+	// A free plan never runs out.
+	steps[1].sql = `UPDATE restaurants re SET status='past_due' FROM plans p WHERE p.id=re.plan_id AND re.status='active' AND re.current_period_end < now()
+		AND coalesce(CASE WHEN re.billing_cycle='yearly' THEN p.price_yearly ELSE p.price_monthly END, 1) > 0 RETURNING re.id`
 	for _, step := range steps {
 		args := []any{}
 		if step.name == "grace over" {

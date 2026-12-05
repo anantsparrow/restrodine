@@ -282,7 +282,7 @@ type Settings struct {
 }
 
 func defaultSettings() Settings {
-	return Settings{PlatformName: "Restrodine", SupportEmail: "", DefaultCountry: "IN", DefaultCurrency: "INR", DefaultTimezone: "Asia/Kolkata", SignupsOpen: true, GraceDays: 3}
+	return Settings{PlatformName: "Restrodine", SupportEmail: "", DefaultCountry: "IN", DefaultCurrency: "INR", DefaultTimezone: "Asia/Kolkata", SignupsOpen: true, GraceDays: 5}
 }
 
 func (s *Server) loadSettings(ctx context.Context) (Settings, error) {

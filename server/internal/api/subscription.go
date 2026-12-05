@@ -244,6 +244,7 @@ func (s *Server) settle(ctx context.Context, paymentID, gatewayPayment string) e
 		return err
 	}
 	s.audit(ctx, &restaurantID, nil, "", "billing.paid", map[string]any{"paymentId": paymentID, "planId": planID, "cycle": cycle})
+	go s.receiptMail(context.WithoutCancel(ctx), paymentID)
 	return nil
 }
 
