@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-const PUBLIC = ["/login", "/signup", "/forgot", "/reset", "/invite"];
+const PUBLIC = ["/login", "/signup", "/forgot", "/reset", "/invite", "/till"];
 
 /** Calls the Go API through the same origin (/api is proxied by Next.js). */
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {

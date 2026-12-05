@@ -4,7 +4,7 @@ import { IconArrowLeft, IconPrint, IconSearch } from "@/components/icons";
 import { Mark } from "@/components/logo";
 import { OptionsDialog, type PickedLine } from "@/components/options-dialog";
 import { useToast } from "@/components/toast";
-import { Badge, Button, Empty, Skeleton } from "@/components/ui";
+import { Badge, Button, Empty, Select, Skeleton } from "@/components/ui";
 import { api, type ApiError, useApi } from "@/lib/client";
 import { money } from "@/lib/format";
 import type { Category, Group, MenuItem } from "@/lib/menu";
@@ -49,11 +49,11 @@ export default function Captain() {
           <p className="flex items-center gap-1.5 text-[12px] text-muted"><span className={`size-1.5 rounded-full ${live === "live" ? "bg-ok" : "bg-warn"}`} />{byTable.size} of {data.tables.length} seated</p>
         </div>
         {data.branches.length > 1 && (
-          <select aria-label="Branch" value={data.branchId} onChange={(e) => setBranchId(e.target.value)} className="h-9 rounded-md bg-bg px-2 text-sm ring-1 ring-line-strong">
+          <Select aria-label="Branch" title="Branch" value={data.branchId} onChange={(e) => setBranchId(e.target.value)} className="w-auto min-w-[110px] max-w-[40vw] sm:max-w-[200px]">
             {data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
+          </Select>
         )}
-        <a href="/app?home=1" className="text-[13px] font-medium text-muted hover:text-heading">Exit</a>
+        <a href="/app?home=1" className="inline-flex h-8 items-center rounded-md px-2.5 text-[13px] font-medium text-muted ring-1 ring-line hover:bg-hover hover:text-heading">Exit</a>
        </div>
       </header>
       <div className="mx-auto max-w-[720px]">
