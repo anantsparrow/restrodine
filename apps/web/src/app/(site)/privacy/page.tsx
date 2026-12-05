@@ -41,7 +41,7 @@ export default function PrivacyPage() {
       </section>
       <section>
         <h2>4. Cookies</h2>
-        <p>We use one essential cookie to keep you signed in. The guest ordering pages store the cart in your browser. Sign-up and password reset use Cloudflare Turnstile to check you&apos;re a person, which may set its own essential cookies. We don&apos;t use advertising cookies.</p>
+        <p>We use one essential cookie to keep you signed in. The guest ordering pages store the cart in your browser. We don&apos;t use advertising cookies.</p>
       </section>
       <section>
         <h2>5. Who we share it with</h2>

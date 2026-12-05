@@ -144,12 +144,12 @@ func (c *Config) MissingForProduction() []string {
 	if len(c.AppSecret) < 32 {
 		m = append(m, "APP_SECRET (32+ random characters)")
 	}
-	need := map[string]string{"REDIS_URL": c.RedisURL, "TURNSTILE_SITE_KEY": c.TurnstileSiteKey, "TURNSTILE_SECRET": c.TurnstileSecret,
+	need := map[string]string{"REDIS_URL": c.RedisURL,
 		"MAIL_FROM": os.Getenv("MAIL_FROM")}
 	if (os.Getenv("POSTAL_URL") == "" || os.Getenv("POSTAL_KEY") == "") && os.Getenv("SMTP_HOST") == "" {
 		m = append(m, "POSTAL_URL + POSTAL_KEY (or SMTP_HOST)")
 	}
-	for _, k := range []string{"REDIS_URL", "TURNSTILE_SITE_KEY", "TURNSTILE_SECRET", "MAIL_FROM"} {
+	for _, k := range []string{"REDIS_URL", "MAIL_FROM"} {
 		if need[k] == "" {
 			m = append(m, k)
 		}

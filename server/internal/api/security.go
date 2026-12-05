@@ -375,8 +375,8 @@ func (s *Server) adminNeeds2FA() bool {
 
 // ---------------------------------------------------------------- Cloudflare Turnstile
 
-// checkHuman verifies a Turnstile token. Without TURNSTILE_SECRET (development only; production refuses to
-// start without it) every request passes.
+// checkHuman verifies a Turnstile token when TURNSTILE_SECRET is set. It's optional: without it the
+// forms show no captcha and rely on the per-IP and per-email rate limits.
 func (s *Server) checkHuman(r *http.Request, token string) error {
 	if s.Cfg.TurnstileSecret == "" {
 		return nil

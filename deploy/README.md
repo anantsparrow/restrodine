@@ -11,7 +11,7 @@ Caddy (HTTPS, including restaurants' own domains) → web (Next.js) and api (Go)
 2. **Email**: sent through Postal (`postal.simuphish.services`) as `noreply@restrodine.net`. In Postal, add
    `restrodine.net` as a domain on the mail server and publish the SPF, DKIM and return-path records it shows,
    plus `_dmarc TXT "v=DMARC1; p=quarantine; rua=mailto:dmarc@restrodine.net"`.
-3. **Cloudflare Turnstile**: create a widget for `restrodine.net`, copy the site key and secret.
+3. **Cloudflare Turnstile** (optional): leave the keys empty for no captcha; rate limits still apply.
 4. **Payments**: Stripe and/or Razorpay live keys. Webhook URLs:
    - Stripe: `https://restrodine.net/api/webhooks/stripe` (events `checkout.session.completed`, `checkout.session.async_payment_succeeded`)
    - Razorpay: `https://restrodine.net/api/webhooks/razorpay` (events `payment.captured`, `order.paid`)
@@ -37,7 +37,7 @@ docker compose exec -e RESTRODINE_PASSWORD='a long password' api restrodine admi
 
 Sign in at `https://restrodine.net/login`. Admins must turn on two-step sign-in before the admin panel opens.
 
-The API refuses to start in production if `APP_SECRET`, `REDIS_URL`, Turnstile keys,
+The API refuses to start in production if `APP_SECRET`, `REDIS_URL`,
 `POSTAL_URL`/`POSTAL_KEY` (or SMTP), `MAIL_FROM` or an `https` `WEB_URL` are missing, and says which.
 
 ## Updating
