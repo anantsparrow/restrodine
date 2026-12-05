@@ -87,5 +87,7 @@ export function useFormError() {
     clear: () => setErr(null),
     field: (name: string) => (err?.field === name ? err.message : null),
     general: err && !err.field ? err.message : null,
+    /** Any error, field or not: for a message near a fixed save button. */
+    any: err?.message ?? null,
   };
 }

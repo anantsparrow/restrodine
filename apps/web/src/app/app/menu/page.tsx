@@ -351,10 +351,13 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
           ) : (
             <div className="space-y-1.5">
               {data.groups.map((g) => (
-                <label key={g.id} className="flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 hover:bg-subtle">
-                  <input type="checkbox" className="size-4 accent-[var(--color-brand)]" checked={groupIds.includes(g.id)} onChange={(e) => setGroupIds(e.target.checked ? [...groupIds, g.id] : groupIds.filter((x) => x !== g.id))} />
-                  <span className="text-sm text-heading">{g.name}</span>
-                  <span className="text-[13px] text-muted">{groupRule(g)} · {g.options.length} choice{g.options.length === 1 ? "" : "s"}</span>
+                <label key={g.id} className="flex cursor-pointer items-start gap-3 rounded-md px-2 py-2 hover:bg-subtle">
+                  <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--color-brand)]" checked={groupIds.includes(g.id)} onChange={(e) => setGroupIds(e.target.checked ? [...groupIds, g.id] : groupIds.filter((x) => x !== g.id))} />
+                  <span className="min-w-0">
+                    <span className="text-sm text-heading">{g.name}</span>
+                    <span className="ml-2 text-[13px] text-muted">{groupRule(g)}</span>
+                    <span className="block text-[13px] text-muted">{g.options.length ? g.options.map((o) => (o.price ? `${o.name} +${money(o.price, cur)}` : o.name)).join(" · ") : "No choices yet"}</span>
+                  </span>
                 </label>
               ))}
             </div>
@@ -407,7 +410,8 @@ function ItemDrawer({ item, data, onClose, onSaved, onNewGroup }: { item: Partia
         </label>
         {err.general && <p role="alert" className="text-sm text-bad">{err.general}</p>}
 
-        <div className="fixed right-0 bottom-0 flex w-full max-w-[560px] justify-end gap-2 border-t border-line bg-bg px-5 py-3">
+        <div className="fixed right-0 bottom-0 flex w-full max-w-[560px] items-center justify-end gap-2 border-t border-line bg-bg px-5 py-3">
+          {err.any && <p role="alert" className="mr-auto min-w-0 truncate text-[13px] text-bad" title={err.any}>{err.any}</p>}
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" busy={busy}>{item.id ? "Save item" : "Add item"}</Button>
         </div>
