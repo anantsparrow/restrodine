@@ -331,9 +331,9 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
   // No internet: the order is kept on this device and sent when the connection is back.
   function keepOffline() {
     if (target.kind !== "new" || target.type === "delivery") return false;
-    const taxOf = (id: string) => data.categories.flatMap((c) => c.items).find((i) => i.id === id)?.taxGroupId ?? null;
-    const ol = lines.map((l) => ({ itemId: l.itemId, variantId: l.variantId, options: l.options, quantity: l.quantity, note: l.note, name: l.name, detail: l.detail, unit: l.unit, taxGroupId: taxOf(l.itemId) }));
-    const bill = offlineBill(data.billing, target.type, ol.map((l) => ({ gross: l.unit * l.quantity, taxGroupId: l.taxGroupId })));
+    const itemOf = (id: string) => data.categories.flatMap((c) => c.items).find((i) => i.id === id);
+    const ol = lines.map((l) => ({ itemId: l.itemId, variantId: l.variantId, options: l.options, quantity: l.quantity, note: l.note, name: l.name, detail: l.detail, unit: l.unit, taxGroupId: itemOf(l.itemId)?.taxGroupId ?? null, packaging: itemOf(l.itemId)?.packaging ?? 0 }));
+    const bill = offlineBill(data.billing, target.type, ol.map((l) => ({ gross: l.unit * l.quantity, taxGroupId: l.taxGroupId, packaging: l.packaging * l.quantity })));
     const o: OfflineOrder = {
       ref: newRef(), restaurantId: me?.restaurant?.id ?? "", branchId: data.branchId, terminalId: till, type: target.type, tableId: target.tableId ?? "", tableName: target.tableName ?? "",
       customerName: customer.name, customerPhone: customer.phone, note: customer.note, lines: ol, total: bill.total, payments: [], createdAt: new Date().toISOString(), localNo: nextLocalNo(),
@@ -776,7 +776,7 @@ function OfflinePanel({ orderRef, data, restaurant, onClose }: { orderRef: strin
   const [tendered, setTendered] = useState("");
   if (!o) return <Empty title="This order was sent" action={<Button onClick={onClose}>Back to tables</Button>}>It reached the server and now shows with the other orders.</Empty>;
   const cur = data.currency;
-  const bill = offlineBill(data.billing, o.type, o.lines.map((l) => ({ gross: l.unit * l.quantity, taxGroupId: l.taxGroupId })));
+  const bill = offlineBill(data.billing, o.type, o.lines.map((l) => ({ gross: l.unit * l.quantity, taxGroupId: l.taxGroupId, packaging: (l.packaging ?? 0) * l.quantity })));
   const paid = o.payments.reduce((s, p) => s + p.amount, 0);
   const due = Math.max(0, bill.total - paid);
   const t = Math.round(Number(tendered || "0") * 100);
@@ -819,6 +819,7 @@ function OfflinePanel({ orderRef, data, restaurant, onClose }: { orderRef: strin
         <dl className="space-y-1 border-t border-line px-5 py-3 text-sm">
           <div className="flex justify-between text-muted"><dt>Subtotal</dt><dd className="tabular-nums">{money(bill.subtotal, cur, { exact: true })}</dd></div>
           {bill.service > 0 && <div className="flex justify-between text-muted"><dt>Service charge</dt><dd className="tabular-nums">{money(bill.service, cur, { exact: true })}</dd></div>}
+          {bill.packaging > 0 && <div className="flex justify-between text-muted"><dt>Packaging</dt><dd className="tabular-nums">{money(bill.packaging, cur, { exact: true })}</dd></div>}
           {bill.taxes.map((x) => <div key={`${x.name}${x.rateBp}`} className="flex justify-between text-muted"><dt>{x.name} {x.rateBp / 100}%</dt><dd className="tabular-nums">{money(x.amount, cur, { exact: true })}</dd></div>)}
           {bill.rounding !== 0 && <div className="flex justify-between text-muted"><dt>Rounding</dt><dd className="tabular-nums">{money(bill.rounding, cur, { exact: true })}</dd></div>}
           <div className="flex items-baseline justify-between pt-1"><dt className="font-medium text-heading">Total</dt><dd className="text-xl font-semibold text-heading tabular-nums">{money(bill.total, cur, { exact: true })}</dd></div>

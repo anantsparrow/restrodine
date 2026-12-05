@@ -104,19 +104,28 @@ type totals struct {
 	Discounts int64 `json:"discounts"`
 	Service   int64 `json:"service"`
 	Delivery  int64 `json:"delivery"`
+	Packaging int64 `json:"packaging"`
 	Tax       int64 `json:"tax"`
 	Rounding  int64 `json:"rounding"`
 	Net       int64 `json:"net"`
 	Refunds   int64 `json:"refunds"`
 	Average   int64 `json:"average"`
+	// Guests on dine-in bills that recorded them, and what those bills came to, for spend per guest.
+	Covers      int   `json:"covers"`
+	CoverSales  int64 `json:"coverSales"`
+	PerCover    int64 `json:"perCover"`
+	Comps       int   `json:"comps"`
+	CompsAmount int64 `json:"compsAmount"`
 }
 
 func (s *Server) totals(ctx context.Context, sc *reportScope, from, to time.Time) (totals, error) {
 	w, args := sc.where(from, to)
 	var x totals
 	err := s.DB.QueryRow(ctx, `SELECT count(*), coalesce(sum(subtotal),0), coalesce(sum(discount_amount),0), coalesce(sum(service_charge),0), coalesce(sum(delivery_fee),0),
-			coalesce(sum(tax_total),0), coalesce(sum(rounding),0), coalesce(sum(total),0) FROM orders o WHERE `+w, args...).
-		Scan(&x.Bills, &x.Gross, &x.Discounts, &x.Service, &x.Delivery, &x.Tax, &x.Rounding, &x.Net)
+			coalesce(sum(tax_total),0), coalesce(sum(rounding),0), coalesce(sum(total),0), coalesce(sum(packaging),0),
+			coalesce(sum(covers) FILTER (WHERE covers > 0 AND type='dine_in'),0)::int, coalesce(sum(total) FILTER (WHERE covers > 0 AND type='dine_in'),0),
+			count(*) FILTER (WHERE complimentary)::int, coalesce(sum(subtotal) FILTER (WHERE complimentary),0) FROM orders o WHERE `+w, args...).
+		Scan(&x.Bills, &x.Gross, &x.Discounts, &x.Service, &x.Delivery, &x.Tax, &x.Rounding, &x.Net, &x.Packaging, &x.Covers, &x.CoverSales, &x.Comps, &x.CompsAmount)
 	if err != nil {
 		return x, err
 	}
@@ -126,6 +135,9 @@ func (s *Server) totals(ctx context.Context, sc *reportScope, from, to time.Time
 	}
 	if x.Bills > 0 {
 		x.Average = x.Net / int64(x.Bills)
+	}
+	if x.Covers > 0 {
+		x.PerCover = x.CoverSales / int64(x.Covers)
 	}
 	return x, nil
 }
@@ -214,7 +226,11 @@ func (s *Server) reportSummary(w http.ResponseWriter, r *http.Request) error {
 		"staff":   `SELECT coalesce(u.id::text,'guest'), coalesce(u.name,'Guests (QR and online)'), count(*)::int, sum(o.total) FROM orders o LEFT JOIN users u ON u.id=o.created_by WHERE ` + wh + ` GROUP BY 1,2 ORDER BY 4 DESC`,
 		"categories": `SELECT coalesce(c.id::text,'other'), coalesce(c.name,'Other'), sum(i.quantity)::int, sum(i.line_total) FROM order_items i JOIN orders o ON o.id=i.order_id
 			LEFT JOIN menu_items m ON m.id=i.item_id LEFT JOIN menu_categories c ON c.id=m.category_id WHERE i.voided_at IS NULL AND ` + wh + ` GROUP BY 1,2 ORDER BY 4 DESC`,
-		"discounts": `SELECT coalesce(o.discount_reason,''), coalesce(o.discount_reason,'No reason'), count(*)::int, sum(o.discount_amount) FROM orders o WHERE o.discount_amount > 0 AND ` + wh + ` GROUP BY 1,2 ORDER BY 4 DESC`,
+		"discounts": `SELECT k, k, count(*)::int, sum(o.discount_amount) FROM orders o
+			CROSS JOIN LATERAL (SELECT CASE WHEN o.complimentary THEN 'On the house'||coalesce(': '||nullif(o.comp_reason,''),'')
+				WHEN o.coupon_id IS NOT NULL THEN 'Coupon '||(SELECT c.code FROM coupons c WHERE c.id=o.coupon_id)
+				ELSE coalesce(nullif(o.discount_reason,''),'No reason') END AS k) r
+			WHERE o.discount_amount > 0 AND ` + wh + ` GROUP BY 1,2 ORDER BY 4 DESC`,
 	}
 	if len(branches) > 1 && sc.BranchID == "" {
 		groups["branchSales"] = `SELECT b.id::text, b.name, count(o.id)::int, coalesce(sum(o.total),0) FROM branches b LEFT JOIN orders o ON o.branch_id=b.id AND ` + wh + `
@@ -319,9 +335,9 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request) error {
 	var sql string
 	switch kind {
 	case "bills":
-		head = []string{"Bill no", "Date", "Time", "Branch", "Order", "Type", "Source", "Table", "Customer", "Phone", "Items", "Discount", "Service charge", "Delivery", "Tax", "Rounding", "Total", "Paid", "Payment", "Status", "Staff"}
+		head = []string{"Bill no", "Date", "Time", "Branch", "Order", "Type", "Source", "Table", "Guests", "Customer", "Phone", "Items", "Discount", "Service charge", "Delivery", "Packaging", "Tax", "Rounding", "Total", "Paid", "Payment", "Status", "Staff"}
 		sql = `SELECT o.bill_no, to_char(o.billed_at AT TIME ZONE '` + tz + `','YYYY-MM-DD'), to_char(o.billed_at AT TIME ZONE '` + tz + `','HH24:MI'), b.name, o.number::text, o.type, o.source,
-			coalesce(o.table_name,''), coalesce(o.customer_name,''), coalesce(o.customer_phone,''), MONEY(o.subtotal), MONEY(o.discount_amount), MONEY(o.service_charge), MONEY(o.delivery_fee), MONEY(o.tax_total), MONEY(o.rounding), MONEY(o.total), MONEY(o.paid_amount),
+			coalesce(o.table_name,''), CASE WHEN o.covers > 0 THEN o.covers::text ELSE '' END, coalesce(o.customer_name,''), coalesce(o.customer_phone,''), MONEY(o.subtotal), MONEY(o.discount_amount), MONEY(o.service_charge), MONEY(o.delivery_fee), MONEY(o.packaging), MONEY(o.tax_total), MONEY(o.rounding), MONEY(o.total), MONEY(o.paid_amount),
 			coalesce(o.payment_method,''), o.payment_status, coalesce(u.name,'')
 			FROM orders o JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.created_by WHERE ` + wh + ` ORDER BY o.billed_at`
 	case "items":
@@ -339,9 +355,9 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request) error {
 			FROM order_payments p JOIN orders o ON o.id=p.order_id JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=p.created_by
 			WHERE o.restaurant_id=$1 AND p.created_at >= $2 AND p.created_at < $3 AND ($4::uuid[] IS NULL OR o.branch_id = ANY($4)) ORDER BY p.created_at`
 	case "daily":
-		head = []string{"Date", "Bills", "Items", "Discounts", "Service charge", "Delivery", "Tax", "Rounding", "Net sales"}
-		sql = `SELECT to_char(o.billed_at AT TIME ZONE '` + tz + `','YYYY-MM-DD'), count(*)::text, MONEY(sum(o.subtotal)::bigint), MONEY(sum(o.discount_amount)::bigint), MONEY(sum(o.service_charge)::bigint),
-			MONEY(sum(o.delivery_fee)::bigint), MONEY(sum(o.tax_total)::bigint), MONEY(sum(o.rounding)::bigint), MONEY(sum(o.total)::bigint) FROM orders o WHERE ` + wh + ` GROUP BY 1 ORDER BY 1`
+		head = []string{"Date", "Bills", "Guests", "Items", "Discounts", "Service charge", "Delivery", "Packaging", "Tax", "Rounding", "Net sales"}
+		sql = `SELECT to_char(o.billed_at AT TIME ZONE '` + tz + `','YYYY-MM-DD'), count(*)::text, coalesce(sum(o.covers),0)::text, MONEY(sum(o.subtotal)::bigint), MONEY(sum(o.discount_amount)::bigint), MONEY(sum(o.service_charge)::bigint),
+			MONEY(sum(o.delivery_fee)::bigint), MONEY(sum(o.packaging)::bigint), MONEY(sum(o.tax_total)::bigint), MONEY(sum(o.rounding)::bigint), MONEY(sum(o.total)::bigint) FROM orders o WHERE ` + wh + ` GROUP BY 1 ORDER BY 1`
 	}
 	// MONEY() writes minor units as a decimal amount for the restaurant's currency.
 	digits := 2

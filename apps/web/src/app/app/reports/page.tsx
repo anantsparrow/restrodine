@@ -7,7 +7,7 @@ import { Card, Delta, Input, PageHeader, Segmented, Select, Skeleton, StatRow } 
 import { useApi } from "@/lib/client";
 import { money } from "@/lib/format";
 
-interface Totals { bills: number; gross: number; discounts: number; service: number; delivery: number; tax: number; rounding: number; net: number; refunds: number; average: number }
+interface Totals { bills: number; gross: number; discounts: number; service: number; delivery: number; tax: number; rounding: number; net: number; refunds: number; average: number; packaging?: number; covers?: number; perCover?: number; comps?: number; compsAmount?: number }
 interface Named { key: string; label: string; count: number; amount: number }
 interface Report {
   from: string; to: string; branchId: string; branches: { id: string; name: string }[]; totals: Totals; previous: Totals; previousFrom: string;
@@ -93,7 +93,8 @@ function Body({ data, m, exact }: { data: R; m: (v: number) => string; exact: (v
         { label: "Net sales", value: m(t.net), sub: <Delta current={t.net} previous={p.net} /> },
         { label: "Bills", value: t.bills.toLocaleString("en-IN"), sub: <Delta current={t.bills} previous={p.bills} /> },
         { label: "Average bill", value: t.bills ? m(t.average) : "—", sub: <Delta current={t.average} previous={p.average} /> },
-        { label: "Discounts", value: m(t.discounts), sub: <Delta current={t.discounts} previous={p.discounts} upIsGood={false} /> },
+        ...(t.covers ? [{ label: "Spend per guest", value: m(t.perCover ?? 0), sub: <span className="text-[13px] text-muted">{t.covers.toLocaleString("en-IN")} dine-in guests</span> }] : []),
+        { label: "Discounts", value: m(t.discounts), sub: t.comps ? <span className="text-[13px] text-muted">incl. {t.comps} on the house · {m(t.compsAmount ?? 0)}</span> : <Delta current={t.discounts} previous={p.discounts} upIsGood={false} /> },
         { label: "Expenses", value: m(data.expenses) },
       ]} />
 
@@ -107,7 +108,7 @@ function Body({ data, m, exact }: { data: R; m: (v: number) => string; exact: (v
         </Card>
         <Card title="How the money adds up">
           <dl className="space-y-1.5 text-sm">
-            {[["Items", t.gross], ["Discounts", -t.discounts], ["Service charge", t.service], ["Delivery fees", t.delivery], ["Tax", t.tax], ["Rounding", t.rounding]].map(([k, v]) => (
+            {[["Items", t.gross], ["Discounts", -t.discounts], ["Service charge", t.service], ["Delivery fees", t.delivery], ...(t.packaging ? [["Packaging", t.packaging]] : []), ["Tax", t.tax], ["Rounding", t.rounding]].map(([k, v]) => (
               <div key={k as string} className="flex justify-between text-muted"><dt>{k}</dt><dd className="tabular-nums">{exact(v as number)}</dd></div>
             ))}
             <div className="flex justify-between border-t border-line pt-2 font-medium text-heading"><dt>Net sales</dt><dd className="tabular-nums">{exact(t.net)}</dd></div>

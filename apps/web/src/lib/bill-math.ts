@@ -16,7 +16,7 @@ export interface OfflineBilling {
   footer: string;
 }
 export interface BillLine { gross: number; taxes: TaxRate[] }
-export interface BillMath { subtotal: number; discount: number; service: number; delivery: number; taxTotal: number; rounding: number; total: number; taxes: { name: string; rateBp: number; base: number; amount: number }[] }
+export interface BillMath { subtotal: number; discount: number; service: number; delivery: number; packaging: number; taxTotal: number; rounding: number; total: number; taxes: { name: string; rateBp: number; base: number; amount: number }[] }
 
 /** Divides and rounds half away from zero, like divRound in Go. */
 export function divRound(a: number, b: number): number {
@@ -26,8 +26,8 @@ export function divRound(a: number, b: number): number {
 }
 const trunc = (a: number, b: number) => Math.trunc(a / b); // Go integer division
 
-export function computeBill(lines: BillLine[], discountKind: "" | "percent" | "amount", discountValue: number, serviceBp: number, serviceTaxes: TaxRate[], inclusive: boolean, round: boolean, fee = 0, feeTaxes: TaxRate[] = []): BillMath {
-  const m: BillMath = { subtotal: 0, discount: 0, service: 0, delivery: 0, taxTotal: 0, rounding: 0, total: 0, taxes: [] };
+export function computeBill(lines: BillLine[], discountKind: "" | "percent" | "amount", discountValue: number, serviceBp: number, serviceTaxes: TaxRate[], inclusive: boolean, round: boolean, fee = 0, feeTaxes: TaxRate[] = [], pack = 0, packTaxes: TaxRate[] = []): BillMath {
+  const m: BillMath = { subtotal: 0, discount: 0, service: 0, delivery: 0, packaging: 0, taxTotal: 0, rounding: 0, total: 0, taxes: [] };
   for (const l of lines) m.subtotal += l.gross;
   if (discountKind === "percent") m.discount = divRound(m.subtotal * discountValue, 10000);
   else if (discountKind === "amount") m.discount = discountValue;
@@ -94,6 +94,14 @@ export function computeBill(lines: BillLine[], discountKind: "" | "percent" | "a
       serviceTax += part;
     }
   }
+  m.packaging = Math.max(0, pack);
+  if (m.packaging > 0) {
+    for (const t of packTaxes) {
+      const part = divRound(m.packaging * t.rateBp, 10000);
+      add(t, m.packaging, part);
+      serviceTax += part;
+    }
+  }
   for (const k of order) {
     const [name, rate] = k.split("\u0000");
     const rateBp = Number(rate);
@@ -102,18 +110,20 @@ export function computeBill(lines: BillLine[], discountKind: "" | "percent" | "a
     m.taxTotal += amount.get(k)!;
   }
   const raw = inclusive
-    ? m.subtotal - m.discount + m.service + m.delivery + serviceTax
-    : m.subtotal - m.discount + m.service + m.delivery + m.taxTotal;
+    ? m.subtotal - m.discount + m.service + m.delivery + m.packaging + serviceTax
+    : m.subtotal - m.discount + m.service + m.delivery + m.packaging + m.taxTotal;
   if (round) m.rounding = divRound(raw, 100) * 100 - raw;
   m.total = raw + m.rounding;
   return m;
 }
 
 /** An offline order's bill: each line taxed at its item's group (or the default), service charge by order type. */
-export function offlineBill(b: OfflineBilling, type: string, lines: { gross: number; taxGroupId: string | null | undefined }[]): BillMath {
+export function offlineBill(b: OfflineBilling, type: string, lines: { gross: number; taxGroupId: string | null | undefined; packaging?: number }[]): BillMath {
   const ratesFor = (g: string | null | undefined) => b.taxGroups[g ?? ""] ?? (b.defaultTaxGroup ? b.taxGroups[b.defaultTaxGroup] ?? [] : []);
   const bl = lines.map((l) => ({ gross: l.gross, taxes: ratesFor(l.taxGroupId) }));
   const serviceBp = b.serviceChargeTypes.includes(type) ? b.serviceChargeBp : 0;
   const serviceTaxes = serviceBp > 0 && b.serviceChargeTaxable ? ratesFor(null) : [];
-  return computeBill(bl, "", 0, serviceBp, serviceTaxes, b.pricesIncludeTax, b.roundTotal);
+  // Packaging only for food that leaves, taxed at the default group like the server does.
+  const pack = type === "takeaway" || type === "delivery" ? lines.reduce((s, l) => s + (l.packaging ?? 0), 0) : 0;
+  return computeBill(bl, "", 0, serviceBp, serviceTaxes, b.pricesIncludeTax, b.roundTotal, 0, [], pack, pack > 0 ? ratesFor(null) : []);
 }

@@ -7,7 +7,7 @@ import { api, ApiError } from "./client";
  * device, and sends them once it's back. Each order and payment carries its own reference, so sending
  * twice (a dropped connection mid-sync) never makes a second copy on the server.
  */
-export interface OfflineLine { itemId: string; variantId: string; options: string[]; quantity: number; note: string; name: string; detail: string; unit: number; taxGroupId: string | null }
+export interface OfflineLine { itemId: string; variantId: string; options: string[]; quantity: number; note: string; name: string; detail: string; unit: number; taxGroupId: string | null; packaging?: number }
 export interface OfflinePayment { ref: string; method: "cash" | "card" | "upi" | "other"; amount: number; tendered: number }
 export interface OfflineOrder {
   ref: string;
