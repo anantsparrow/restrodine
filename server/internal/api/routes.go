@@ -26,6 +26,7 @@ func (s *Server) Routes() http.Handler {
 	// Public
 	h("GET /public/config", s.publicConfig)
 	h("GET /public/plans", s.handlePublicPlans)
+	h("GET /public/desktop-app", s.desktopApp)
 	h("POST /auth/signup", s.signup)
 	h("POST /auth/login", s.login)
 	h("POST /auth/login/2fa", s.loginSecondStep)

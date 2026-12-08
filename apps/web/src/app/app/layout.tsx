@@ -3,7 +3,7 @@ import { DesktopSync } from "@/components/desktop";
 import { InstallButton } from "@/components/pwa";
 import Link from "next/link";
 import { AppShell, can, has, type NavGroup, type NavItem } from "@/components/app-shell";
-import { IconBook, IconCard, IconFlame, IconGear, IconGrid, IconHome, IconLock, IconMapPin, IconPhone, IconReceipt, IconRegister, IconUsers, IconCash, IconWallet, IconPercent, IconCalendar, IconScooter, IconUser, IconChart, IconLayers, IconGift, IconScreen, IconMessage, IconGlobe, IconKey, IconPrint } from "@/components/icons";
+import { IconBook, IconCard, IconFlame, IconGear, IconGrid, IconHome, IconLock, IconMapPin, IconPhone, IconReceipt, IconRegister, IconUsers, IconCash, IconWallet, IconPercent, IconCalendar, IconScooter, IconUser, IconChart, IconLayers, IconGift, IconScreen, IconMessage, IconGlobe, IconKey, IconPrint, IconDownload } from "@/components/icons";
 import { daysUntil, STATUS } from "@/lib/format";
 import type { Me } from "@/lib/types";
 
@@ -57,6 +57,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/print-studio", label: "Print studio", Icon: IconLayers, show: (me) => can(me, "settings.manage") },
       { href: "/app/integrations", label: "Integrations", Icon: IconCard, show: (me) => can(me, "settings.manage") },
       { href: "/app/printers", label: "Printers", Icon: IconPrint, show: (me) => can(me, "settings.manage") },
+      { href: "/app/apps", label: "Apps", Icon: IconDownload, show: (me) => can(me, "settings.manage") },
       { href: "/app/devices", label: "Tills", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "multi_pos") },
       { href: "/app/domain", label: "Domain", Icon: IconGlobe, show: (me) => can(me, "settings.manage") && has(me, "custom_domain") },
       { href: "/app/developers", label: "API and webhooks", Icon: IconKey, show: (me) => can(me, "api.manage") && has(me, "api") },

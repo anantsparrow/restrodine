@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Button } from "./ui";
+import { api } from "@/lib/client";
 
 /** What Restrodine for Windows reports about its connection and its offline copy (see apps/desktop/preload.cjs). */
 export interface DesktopStatus {
@@ -33,6 +35,25 @@ declare global {
   interface Window { restrodineDesktop?: DesktopBridge }
 }
 
+/** True when version a is newer than b (1.2.10 > 1.2.9; 0.2.0-beta.1 < 0.2.0). */
+export function newerVersion(a: string, b: string) {
+  const parse = (v: string) => { const [main, pre] = v.split("-"); return { n: main.split(".").map((x) => Number(x) || 0), pre: pre ?? "" }; };
+  const x = parse(a), y = parse(b);
+  for (let i = 0; i < 3; i++) if ((x.n[i] ?? 0) !== (y.n[i] ?? 0)) return (x.n[i] ?? 0) > (y.n[i] ?? 0);
+  if (x.pre === y.pre) return false;
+  return x.pre === "" ? true : y.pre === "" ? false : x.pre > y.pre;
+}
+
+/** The newest Windows app version, checked once per page load inside the app. */
+function useLatestVersion(enabled: boolean) {
+  const [v, setV] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    api<{ version: string }>("/public/desktop-app").then((r) => setV(r.version), () => {});
+  }, [enabled]);
+  return v;
+}
+
 export const isDesktop = () => typeof window !== "undefined" && !!window.restrodineDesktop;
 
 export function useDesktopStatus() {
@@ -62,6 +83,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** The connection pill in the header, with the sync panel. Renders nothing outside the Windows app. */
 export function DesktopSync() {
   const s = useDesktopStatus();
+  const latest = useLatestVersion(!!s && s.mode === "cloud");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [, tick] = useState(0);
@@ -106,7 +128,10 @@ export function DesktopSync() {
       {open && (
         <div className="absolute right-0 top-full z-50 mt-1.5 w-[340px] rounded-lg bg-bg p-4 text-sm shadow-pop" role="dialog" aria-label="Connection and sync">
           <p className="text-ink">{summary}</p>
-          {s.updateNeeded && <p className="mt-2 text-bad">Restrodine was updated online. Install the new version of this app to keep syncing. Nothing made offline is lost.</p>}
+          {latest && newerVersion(latest, s.version) && !s.updateNeeded && (
+            <p className="mt-2 text-[13px] text-ink">Version {latest} of this app is out. <Link href="/app/apps" className="font-medium text-brand hover:underline" onClick={() => setOpen(false)}>Get it</Link></p>
+          )}
+          {s.updateNeeded && <p className="mt-2 text-bad">Restrodine was updated online. <Link href="/app/apps" className="font-medium underline" onClick={() => setOpen(false)}>Install the new version</Link> of this app to keep syncing. Nothing made offline is lost.</p>}
           <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
             {s.registered && <><dt className="text-muted">This computer</dt><dd className="text-heading">{s.deviceCode}{s.restaurantName ? ` · ${s.restaurantName}` : ""}</dd></>}
             {s.registered && <><dt className="text-muted">Last synced</dt><dd className="text-heading">{ago(s.lastSyncAt)}</dd></>}
