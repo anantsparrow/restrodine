@@ -3,10 +3,19 @@ import { useEffect, useState } from "react";
 
 interface InstallEvent extends Event { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 
-/** Registers the service worker (production only: in development it would serve stale code). */
+/**
+ * Registers the service worker (production only: in development it would serve stale code). Not inside
+ * Restrodine for Windows: the app serves its own pages and keeps its own offline copy, and a cached page
+ * would outlive an app update.
+ */
 export function useServiceWorker() {
   useEffect(() => {
-    if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
+    if (!("serviceWorker" in navigator)) return;
+    if (window.restrodineDesktop) {
+      void navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => void r.unregister()));
+      return;
+    }
+    if (process.env.NODE_ENV !== "production") return;
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, []);
 }
@@ -34,7 +43,7 @@ export function InstallButton() {
     window.addEventListener("appinstalled", done);
     return () => { window.removeEventListener("beforeinstallprompt", on); window.removeEventListener("appinstalled", done); };
   }, []);
-  if (!evt) return null;
+  if (!evt || window.restrodineDesktop) return null;
   return (
     <button type="button" onClick={() => void evt.prompt().then(() => setEvt(null))} title="Open Restrodine in its own window, with a desktop or home-screen icon, and use the POS offline"
       className="hidden h-8 items-center rounded-md px-2.5 text-[13px] font-medium text-heading ring-1 ring-inset ring-line hover:bg-subtle sm:inline-flex">

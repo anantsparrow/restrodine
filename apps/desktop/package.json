@@ -1,0 +1,92 @@
+{
+  "name": "restrodine-desktop",
+  "productName": "Restrodine",
+  "version": "0.1.0",
+  "description": "Restrodine for Windows: billing, kitchen tickets and printing that keep working offline.",
+  "author": "SparrowHost Technologies Private Limited",
+  "homepage": "https://restrodine.net",
+  "private": true,
+  "main": "main.cjs",
+  "packageManager": "pnpm@10.24.0",
+  "scripts": {
+    "stage:win": "node scripts/stage.mjs win32",
+    "stage:mac": "node scripts/stage.mjs darwin",
+    "dev": "electron .",
+    "dist:win": "node scripts/stage.mjs win32 && electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "net.restrodine.desktop",
+    "productName": "Restrodine",
+    "copyright": "SparrowHost Technologies Private Limited",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "splash.html",
+      "assets/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "stage/win32/pgsql",
+        "to": "pgsql"
+      },
+      {
+        "from": "stage/win32/bin",
+        "to": "bin"
+      },
+      {
+        "from": "stage/win32/web",
+        "to": "web",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "stage/win32/web/node_modules",
+        "to": "web/node_modules",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "executableName": "Restrodine"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Restrodine",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "include": "build/installer.nsh",
+      "artifactName": "Restrodine-Setup-${version}.exe",
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron"
+    ]
+  }
+}

@@ -5,9 +5,11 @@ import { useToast } from "@/components/toast";
 import { Badge, Banner, Button, Card, Dialog, Field, Input, Menu, PageHeader, Segmented, Select, SkeletonRows, Switch } from "@/components/ui";
 import { api, useApi, useFormError } from "@/lib/client";
 import { dateTime } from "@/lib/format";
+import { isDesktop } from "@/components/desktop";
 
 interface Named { id: string; name: string }
-interface Agent { id: string; branchId: string; name: string; tokenHint: string; version: string | null; lastSeenAt: string | null; lastIp: string | null; online: boolean }
+interface Found { address: string; name: string; kind: "windows" | "network" }
+interface Agent { id: string; branchId: string; name: string; tokenHint: string; version: string | null; lastSeenAt: string | null; lastIp: string | null; online: boolean; found: Found[]; foundAt: string | null; desktop: boolean }
 interface Printer { id: string; branchId: string; agentId: string | null; name: string; role: "receipt" | "kitchen"; address: string; width: 32 | 42 | 48; stationId: string | null; autoKot: boolean; autoBill: boolean; openDrawer: boolean; copies: number }
 interface Job { id: string; printer: string; kind: string; status: "queued" | "printing" | "done" | "failed"; attempts: number; error: string | null; createdAt: string }
 interface Data { agents: Agent[]; printers: Printer[]; jobs: Job[]; branches: Named[]; stations: Named[]; apiUrl: string; downloadBase: string }
@@ -35,7 +37,7 @@ export default function PrintersPage() {
     <div>
       <PageHeader title="Printers" description="Print kitchen tickets and bills straight to your receipt printers, and open the cash drawer, without the print dialog." />
       <div className="space-y-6">
-        <Card flush title="Print agent" description="A small program on any computer at the restaurant that's on the same network as your printers. It picks up print jobs and sends them to each printer."
+        <Card flush title="Print agent" description="The computer that sends print jobs to your printers. Restrodine for Windows does this by itself once a manager signs in on it; on other computers, run the small print agent program."
           actions={<Button onClick={() => setAgentDialog(true)}><IconPlus />Add print agent</Button>}>
           <div className="overflow-x-auto">
             <table className="data-table in-card">
@@ -45,7 +47,7 @@ export default function PrintersPage() {
                   <tr><td colSpan={6} className="py-8 text-center text-muted">No print agent yet. Add one, then run it on the billing computer.</td></tr>
                 ) : data?.agents.map((a) => (
                   <tr key={a.id}>
-                    <td className="font-medium text-heading">{a.name}</td>
+                    <td><span className="font-medium text-heading">{a.name}</span>{a.desktop && <span className="block text-[12px] text-muted">Restrodine for Windows</span>}</td>
                     {many && <td className="text-muted">{branch(a.branchId)}</td>}
                     <td>{a.online ? <Badge tone="ok">Connected</Badge> : <Badge tone={a.lastSeenAt ? "warn" : "neutral"}>{a.lastSeenAt ? `Last seen ${dateTime(a.lastSeenAt)}` : "Never connected"}</Badge>}</td>
                     <td className="text-muted">{a.version ?? "–"}</td>
@@ -57,6 +59,8 @@ export default function PrintersPage() {
             </table>
           </div>
         </Card>
+
+        <FoundCard data={data} branch={many ? branch : null} onAdd={(f, a) => setEditing({ id: "", branchId: a.branchId, agentId: a.id, name: f.name.slice(0, 60), role: "receipt", address: f.address, width: 48, stationId: null, autoKot: true, autoBill: false, openDrawer: true, copies: 1 })} onReload={reload} />
 
         <Card flush title="Printers" description="Receipt printers for bills and the cash drawer, kitchen printers for tickets. Find a printer's IP address by holding its feed button while switching it on: it prints its settings."
           actions={<Button disabled={!data?.agents.length} title={!data?.agents.length ? "Add a print agent first" : undefined} onClick={() => setEditing("new")}><IconPlus />Add printer</Button>}>
@@ -167,6 +171,7 @@ function AgentDialog({ data, onClose }: { data: Data; onClose: () => void }) {
 }
 
 function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer | null; data: Data; onClose: () => void; onSaved: () => void }) {
+  const isNew = !printer?.id;
   const [f, setF] = useState<Omit<Printer, "id">>(printer ?? {
     branchId: data.branches[0]?.id ?? "", agentId: data.agents[0]?.id ?? null, name: "", role: "receipt", address: "", width: 48,
     stationId: null, autoKot: true, autoBill: false, openDrawer: true, copies: 1,
@@ -175,23 +180,40 @@ function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer |
   const err = useFormError();
   const set = (v: Partial<typeof f>) => setF((x) => ({ ...x, ...v }));
   const agents = data.agents.filter((a) => a.branchId === f.branchId);
+  const usb = f.address.startsWith("windows:");
+  const installed = (data.agents.find((a) => a.id === f.agentId)?.found ?? []).filter((x) => x.kind === "windows");
   async function save(e: React.FormEvent) {
     e.preventDefault();
     err.clear();
     setBusy(true);
     try {
-      await api(printer ? `/printers/${printer.id}` : "/printers", { method: printer ? "PUT" : "POST", body: f });
+      await api(!isNew ? `/printers/${printer!.id}` : "/printers", { method: !isNew ? "PUT" : "POST", body: f });
       onSaved();
     } catch (x) { err.set(x); setBusy(false); }
   }
   return (
-    <Dialog open onClose={onClose} title={printer ? `Edit ${printer.name}` : "Add a printer"} width={520}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" type="submit" form="printer-form" busy={busy}>{printer ? "Save" : "Add printer"}</Button></>}>
+    <Dialog open onClose={onClose} title={!isNew ? `Edit ${printer!.name}` : "Add a printer"} width={520}
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" type="submit" form="printer-form" busy={busy}>{!isNew ? "Save" : "Add printer"}</Button></>}>
       <form id="printer-form" onSubmit={save} className="space-y-4">
+        <Segmented label="Connected by" value={usb ? "usb" : "network"} onChange={(v) => set({ address: v === "usb" ? (installed[0]?.address ?? "windows:") : "" })}
+          options={[{ value: "usb", label: "USB, on the computer" }, { value: "network", label: "Network (IP address)" }]} />
         <Segmented label="Printer for" value={f.role} onChange={(v) => set({ role: v })} options={[{ value: "receipt", label: "Bills and cash drawer" }, { value: "kitchen", label: "Kitchen tickets" }]} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="pr-name" label="Name" error={err.field("name")}><Input id="pr-name" value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder={f.role === "receipt" ? "Counter" : "Kitchen"} maxLength={60} autoFocus /></Field>
-          <Field id="pr-addr" label="IP address" hint="Port 9100 unless your printer says otherwise." error={err.field("address")}><Input id="pr-addr" value={f.address} onChange={(e) => set({ address: e.target.value })} placeholder="192.168.1.50" className="font-mono" /></Field>
+          {usb ? (
+            <Field id="pr-addr" label="Printer on the computer" hint={installed.length ? "As installed in Windows on the print agent's computer." : "Its name as shown in Windows under Printers & scanners."} error={err.field("address")}>
+              {installed.length > 0 ? (
+                <Select id="pr-addr" value={f.address} onChange={(e) => set({ address: e.target.value })}>
+                  {!installed.some((i) => i.address === f.address) && <option value={f.address}>{f.address.replace(/^windows:/, "") || "Choose a printer"}</option>}
+                  {installed.map((i) => <option key={i.address} value={i.address}>{i.name}</option>)}
+                </Select>
+              ) : (
+                <Input id="pr-addr" value={f.address.replace(/^windows:/, "")} onChange={(e) => set({ address: "windows:" + e.target.value })} placeholder="POS-80" />
+              )}
+            </Field>
+          ) : (
+            <Field id="pr-addr" label="IP address" hint="Port 9100 unless your printer says otherwise." error={err.field("address")}><Input id="pr-addr" value={f.address} onChange={(e) => set({ address: e.target.value })} placeholder="192.168.1.50" className="font-mono" /></Field>
+          )}
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {data.branches.length > 1 && <Field id="pr-branch" label="Branch"><Select id="pr-branch" value={f.branchId} onChange={(e) => set({ branchId: e.target.value, agentId: data.agents.find((a) => a.branchId === e.target.value)?.id ?? null })}>{data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>}
@@ -231,5 +253,45 @@ function Toggle({ label, hint, on, set }: { label: string; hint: string; on: boo
       <div><p className="text-sm font-medium text-heading">{label}</p><p className="text-[13px] text-muted">{hint}</p></div>
       <Switch checked={on} onChange={set} label={label} />
     </div>
+  );
+}
+
+/** Printers the Windows app found (installed in Windows, or answering on the network) and not yet added. */
+function FoundCard({ data, branch, onAdd, onReload }: { data: Data | null | undefined; branch: ((id: string) => string) | null; onAdd: (f: Found, a: Agent) => void; onReload: () => void }) {
+  const [searching, setSearching] = useState(false);
+  const desktop = isDesktop();
+  if (!data) return null;
+  const added = new Set(data.printers.map((p) => `${p.agentId}|${p.address}`));
+  const rows = data.agents.flatMap((a) => (a.found ?? []).filter((f) => !added.has(`${a.id}|${f.address}`)).map((f) => ({ f, a })));
+  const anyDesktop = data.agents.some((a) => a.desktop);
+  if (!anyDesktop) return null;
+  async function search() {
+    setSearching(true);
+    await window.restrodineDesktop?.scanPrinters();
+    // The network search takes a few seconds; the list refreshes when it is done.
+    setTimeout(() => { onReload(); setSearching(false); }, 8000);
+  }
+  return (
+    <Card flush title="Printers found" description="Printers the Restrodine for Windows computer can reach: installed in Windows (USB) or answering on your network. Add one to print to it."
+      actions={desktop ? <Button onClick={() => void search()} busy={searching}>Search again</Button> : undefined}>
+      <div className="overflow-x-auto">
+        <table className="data-table in-card">
+          <thead><tr><th>Printer</th><th>Connected by</th><th>Address</th><th>Found by</th><th className="w-24" /></tr></thead>
+          <tbody>
+            {rows.length === 0 ? (
+              <tr><td colSpan={5} className="py-8 text-center text-muted">{data.agents.some((a) => a.foundAt) ? "Every printer found is already added. Plug in or switch on a printer, then search again." : "Searching for printers…"}</td></tr>
+            ) : rows.map(({ f, a }) => (
+              <tr key={a.id + f.address}>
+                <td className="font-medium text-heading">{f.name}</td>
+                <td className="text-muted">{f.kind === "windows" ? "USB or installed in Windows" : "Network"}</td>
+                <td className="font-mono text-[13px] text-muted">{f.address.replace(/^windows:/, "")}</td>
+                <td className="text-muted">{a.name}{branch ? ` · ${branch(a.branchId)}` : ""}</td>
+                <td className="r"><Button size="sm" onClick={() => onAdd(f, a)}>Add</Button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }

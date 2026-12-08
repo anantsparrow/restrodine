@@ -1,0 +1,5 @@
+node_modules
+stage
+dist
+vendor
+build/vc_redist.x64.exe

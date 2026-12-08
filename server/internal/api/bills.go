@@ -425,6 +425,12 @@ func assignBill(ctx context.Context, q dbtx, orderID string) (string, error) {
 			prefix = *branchPrefix
 		}
 	}
+	if EdgeDeviceCode != "" {
+		// Billed offline on a Restrodine for Windows computer: its own series, so it never clashes with
+		// bills made online or on another computer at the same time.
+		series += "@desk:" + EdgeDeviceCode
+		prefix += EdgeDeviceCode + "-"
+	}
 	var n int
 	if err := q.QueryRow(ctx, `INSERT INTO bill_counters (restaurant_id, series, n) VALUES ($1,$2,1) ON CONFLICT (restaurant_id, series) DO UPDATE SET n = bill_counters.n + 1 RETURNING n`, rid, series).Scan(&n); err != nil {
 		return "", err

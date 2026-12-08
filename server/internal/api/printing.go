@@ -382,6 +382,23 @@ func (s *Server) checkPrinter(ctx context.Context, t *Tenant, p *printerIn) erro
 		return invalid("role", "Choose what this printer is for.")
 	}
 	p.Address = strings.TrimSpace(p.Address)
+	if name, ok := strings.CutPrefix(p.Address, "windows:"); ok {
+		// A printer installed in Windows (USB, or shared): only the Restrodine for Windows computer reaches it.
+		name = strings.TrimSpace(name)
+		if name == "" || len(name) > 200 || strings.ContainsAny(name, "\x00\r\n") {
+			return invalid("address", "Choose a printer installed on the computer.")
+		}
+		if p.AgentID == nil || *p.AgentID == "" {
+			return invalid("address", "A printer plugged into a computer needs that computer chosen under \"Printed by\".")
+		}
+		p.Address = "windows:" + name
+	} else if err := checkNetworkAddress(p); err != nil {
+		return err
+	}
+	return s.checkPrinterRest(ctx, t, p)
+}
+
+func checkNetworkAddress(p *printerIn) error {
 	if !strings.Contains(p.Address, ":") {
 		p.Address += ":9100"
 	}
@@ -392,6 +409,10 @@ func (s *Server) checkPrinter(ctx context.Context, t *Tenant, p *printerIn) erro
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 		return invalid("address", "The port should be a number, usually 9100.")
 	}
+	return nil
+}
+
+func (s *Server) checkPrinterRest(ctx context.Context, t *Tenant, p *printerIn) error {
 	if p.Width != 32 && p.Width != 42 && p.Width != 48 {
 		p.Width = 48
 	}
@@ -440,21 +461,26 @@ func (s *Server) getPrinting(w http.ResponseWriter, r *http.Request) error {
 	t := tenantOf(r)
 	ctx := r.Context()
 	agents := []map[string]any{}
-	rows, err := s.DB.Query(ctx, `SELECT id, branch_id, name, token_hint, version, last_seen_at, last_ip, created_at FROM print_agents WHERE restaurant_id=$1 ORDER BY created_at`, t.RestaurantID)
+	rows, err := s.DB.Query(ctx, `SELECT a.id, a.branch_id, a.name, a.token_hint, a.version, a.last_seen_at, a.last_ip, a.created_at, a.found, a.found_at,
+		EXISTS (SELECT 1 FROM desktop_devices d WHERE d.print_agent_id=a.id AND d.revoked_at IS NULL)
+		FROM print_agents a WHERE a.restaurant_id=$1 ORDER BY a.created_at`, t.RestaurantID)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id, branch, name, hint string
 		var version, ip *string
-		var seen *time.Time
+		var seen, foundAt *time.Time
 		var created time.Time
-		if err := rows.Scan(&id, &branch, &name, &hint, &version, &seen, &ip, &created); err != nil {
+		var found json.RawMessage
+		var desktop bool
+		if err := rows.Scan(&id, &branch, &name, &hint, &version, &seen, &ip, &created, &found, &foundAt, &desktop); err != nil {
 			rows.Close()
 			return err
 		}
 		online := seen != nil && time.Since(*seen) < 90*time.Second
-		agents = append(agents, map[string]any{"id": id, "branchId": branch, "name": name, "tokenHint": hint, "version": version, "lastSeenAt": seen, "lastIp": ip, "online": online, "createdAt": created})
+		agents = append(agents, map[string]any{"id": id, "branchId": branch, "name": name, "tokenHint": hint, "version": version, "lastSeenAt": seen, "lastIp": ip, "online": online, "createdAt": created,
+			"found": found, "foundAt": foundAt, "desktop": desktop})
 	}
 	rows.Close()
 	printers := []map[string]any{}

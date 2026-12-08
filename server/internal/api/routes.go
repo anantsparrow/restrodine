@@ -188,7 +188,17 @@ func (s *Server) Routes() http.Handler {
 	tenant("POST /printers/{id}/test", "settings.manage", "", s.testPrinter)
 	h("GET /agent/jobs", s.requireAgent(s.agentJobs))
 	h("POST /agent/jobs/{id}", s.requireAgent(s.agentDone))
+	h("POST /agent/printers", s.requireAgent(s.agentFound))
 	m.HandleFunc("GET /downloads/print-agent/{file}", s.downloadAgent)
+
+	// Restrodine for Windows: a computer is registered by a manager, then syncs with its own token.
+	tenant("POST /desktop/devices", "settings.manage", "", s.registerDesktop)
+	tenant("GET /desktop/devices", "settings.manage", "", s.listDesktops)
+	tenant("DELETE /desktop/devices/{id}", "settings.manage", "", s.revokeDesktop)
+	h("GET /desktop/snapshot", s.requireDesktop(s.desktopSnapshot))
+	h("GET /desktop/live", s.requireDesktop(s.desktopLive))
+	h("POST /desktop/fetch", s.requireDesktop(s.desktopFetch))
+	h("POST /desktop/push", s.requireDesktop(s.desktopPush))
 
 	// Phase 3: taxes, register, expenses
 	tenant("GET /billing-settings", "settings.manage", "", s.getBillingSettings)

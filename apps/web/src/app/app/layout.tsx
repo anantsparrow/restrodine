@@ -1,4 +1,5 @@
 "use client";
+import { DesktopSync } from "@/components/desktop";
 import { InstallButton } from "@/components/pwa";
 import Link from "next/link";
 import { AppShell, can, has, type NavGroup, type NavItem } from "@/components/app-shell";
@@ -102,7 +103,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       bottom={BOTTOM}
       workspace={(me) => ({ name: me?.restaurant?.name ?? (me ? "No restaurant" : "…"), sub: me?.role?.name ?? "" })}
       banner={(me) => <Banner me={me} />}
-      headerRight={(me) => <><InstallButton /><PlanPill me={me} /></>}
+      headerRight={(me) => <><DesktopSync /><InstallButton /><PlanPill me={me} /></>}
     >
       {children}
     </AppShell>

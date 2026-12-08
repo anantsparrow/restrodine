@@ -1,0 +1,274 @@
+package edge
+
+// Restrodine for Windows prints by itself: no separate agent to install. The computer is the restaurant's
+// print agent (made when it was registered), takes kitchen tickets and bills from the same queue the
+// standalone agent uses, and sends them as ESC/POS to:
+//   - printers installed in Windows (USB thermal printers, shared printers): address "windows:<name>",
+//     written RAW through the Windows print spooler;
+//   - network printers: address "host:port", over TCP (port 9100).
+// It also looks for printers (Windows' list, and anything answering on port 9100 on the local network)
+// and reports them, so the Printers page can offer them and the first one is set up automatically.
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type printJob struct {
+	ID      string `json:"id"`
+	Printer string `json:"printer"`
+	Address string `json:"address"`
+	Copies  int    `json:"copies"`
+	Data    string `json:"data"`
+}
+
+type FoundPrinter struct {
+	Address string `json:"address"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+}
+
+// virtual printers Windows ships with: never receipt printers.
+var virtualPrinters = []string{"microsoft print to pdf", "microsoft xps document writer", "onenote", "fax", "send to onenote", "adobe pdf", "anydesk", "pdf"}
+
+// RunPrinting serves the print queue through base, the app's own API address (it reaches the cloud online
+// and this computer's copy offline, so tickets print either way).
+func (e *Engine) RunPrinting(ctx context.Context, base string) {
+	base = strings.TrimRight(base, "/")
+	client := &http.Client{Timeout: 45 * time.Second}
+	wait := time.Second
+	lastScan := time.Time{}
+	for ctx.Err() == nil {
+		d := e.dev()
+		if d == nil || d.PrintToken == "" {
+			sleep(ctx, 5*time.Second)
+			continue
+		}
+		if time.Since(lastScan) > 30*time.Minute || e.takeScanRequest() {
+			lastScan = time.Now()
+			go e.ScanPrinters(ctx, base, d.PrintToken)
+		}
+		jobs, err := e.fetchJobs(ctx, client, base, d.PrintToken)
+		if err != nil {
+			if ctx.Err() == nil {
+				e.setPrintError(err.Error())
+			}
+			sleep(ctx, wait)
+			if wait < 15*time.Second {
+				wait *= 2
+			}
+			continue
+		}
+		wait = time.Second
+		e.setPrintError("")
+		for _, j := range jobs {
+			perr := printOne(j)
+			if perr != nil {
+				log.Printf("print %s: %v", j.Printer, perr)
+			}
+			body := map[string]any{"ok": perr == nil}
+			if perr != nil {
+				body["error"] = perr.Error()
+			}
+			if err := postJSON(ctx, client, base+"/agent/jobs/"+j.ID, d.PrintToken, body, nil); err != nil {
+				log.Printf("print report %s: %v", j.ID, err)
+			}
+		}
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+func (e *Engine) fetchJobs(ctx context.Context, c *http.Client, base, token string) ([]printJob, error) {
+	req, _ := http.NewRequestWithContext(ctx, "GET", base+"/agent/jobs", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Agent-Version", "desktop-"+e.AppVersion)
+	res, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	if res.StatusCode == 401 {
+		// Not in the local copy yet (just registered) or removed online: wait for the next sync.
+		sleep(ctx, 20*time.Second)
+		return nil, errors.New("printing is waiting for this computer's setup to sync")
+	}
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("print queue answered %d", res.StatusCode)
+	}
+	var out struct{ Jobs []printJob }
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out.Jobs, nil
+}
+
+func postJSON(ctx context.Context, c *http.Client, url, token string, body any, out any) error {
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(b))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return fmt.Errorf("status %d", res.StatusCode)
+	}
+	if out != nil {
+		return json.NewDecoder(res.Body).Decode(out)
+	}
+	return nil
+}
+
+func printOne(j printJob) error {
+	data, err := base64.StdEncoding.DecodeString(j.Data)
+	if err != nil {
+		return err
+	}
+	copies := j.Copies
+	if copies < 1 {
+		copies = 1
+	}
+	all := bytes.Repeat(data, copies)
+	if name, ok := strings.CutPrefix(j.Address, "windows:"); ok {
+		return rawPrint(name, all)
+	}
+	conn, err := net.DialTimeout("tcp", j.Address, 5*time.Second)
+	if err != nil {
+		return fmt.Errorf("printer at %s didn't answer: check it's on and connected to the same network", j.Address)
+	}
+	defer conn.Close()
+	_ = conn.SetWriteDeadline(time.Now().Add(20 * time.Second))
+	if _, err := conn.Write(all); err != nil {
+		return fmt.Errorf("sending to the printer failed: %v", err)
+	}
+	return nil
+}
+
+func (e *Engine) setPrintError(msg string) {
+	e.mu.Lock()
+	e.printErr = msg
+	e.mu.Unlock()
+}
+
+// RequestScan asks the print loop to look for printers again now ("Search again" on the Printers page).
+func (e *Engine) RequestScan() {
+	e.mu.Lock()
+	e.scanAsked = true
+	e.mu.Unlock()
+}
+
+func (e *Engine) takeScanRequest() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	v := e.scanAsked
+	e.scanAsked = false
+	return v
+}
+
+// ScanPrinters finds printers and reports them.
+func (e *Engine) ScanPrinters(ctx context.Context, base, token string) []FoundPrinter {
+	var found []FoundPrinter
+	for _, name := range windowsPrinters() {
+		low := strings.ToLower(name)
+		skip := false
+		for _, v := range virtualPrinters {
+			if strings.Contains(low, v) {
+				skip = true
+			}
+		}
+		if !skip {
+			found = append(found, FoundPrinter{Address: "windows:" + name, Name: name, Kind: "windows"})
+		}
+	}
+	for _, addr := range scanNetwork(ctx) {
+		host, _, _ := net.SplitHostPort(addr)
+		found = append(found, FoundPrinter{Address: addr, Name: "Network printer " + host, Kind: "network"})
+	}
+	e.mu.Lock()
+	e.found = found
+	e.mu.Unlock()
+	if found == nil {
+		found = []FoundPrinter{}
+	}
+	c := &http.Client{Timeout: 20 * time.Second}
+	if err := postJSON(ctx, c, base+"/agent/printers", token, map[string]any{"found": found}, nil); err != nil {
+		log.Printf("printers: report: %v", err)
+	}
+	log.Printf("printers: found %d", len(found))
+	return found
+}
+
+// scanNetwork tries port 9100 on every address of this computer's local networks (up to a /24 each).
+func scanNetwork(ctx context.Context) []string {
+	var targets []string
+	ifaces, _ := net.Interfaces()
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip := ipn.IP.To4()
+			if ip == nil || !ip.IsPrivate() {
+				continue
+			}
+			for i := 1; i < 255; i++ {
+				t := net.IPv4(ip[0], ip[1], ip[2], byte(i)).String()
+				if t != ip.String() {
+					targets = append(targets, net.JoinHostPort(t, "9100"))
+				}
+			}
+		}
+	}
+	var mu sync.Mutex
+	var hits []string
+	sem := make(chan struct{}, 64)
+	var wg sync.WaitGroup
+	for _, t := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(addr string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			c, err := net.DialTimeout("tcp", addr, 400*time.Millisecond)
+			if err != nil {
+				return
+			}
+			c.Close()
+			mu.Lock()
+			hits = append(hits, addr)
+			mu.Unlock()
+		}(t)
+	}
+	wg.Wait()
+	sort.Strings(hits)
+	return hits
+}

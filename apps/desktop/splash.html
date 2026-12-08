@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline'">
+<title>Restrodine</title>
+<style>
+  html, body { margin: 0; height: 100%; font-family: "Segoe UI", system-ui, sans-serif; background: #fff; color: #1a1f36; -webkit-user-select: none; user-select: none; -webkit-app-region: drag; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; border: 1px solid #e3e8ee; box-sizing: border-box; }
+  img { width: 56px; height: 56px; }
+  .name { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+  #msg { font-size: 13px; color: #697386; min-height: 18px; }
+  .bar { width: 140px; height: 3px; border-radius: 2px; background: #eef0f4; overflow: hidden; }
+  .bar span { display: block; width: 40%; height: 100%; background: #3b3a8f; animation: slide 1.2s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+</style>
+</head>
+<body>
+  <img src="assets/icon.png" alt="">
+  <div class="name">Restrodine</div>
+  <div class="bar"><span></span></div>
+  <div id="msg">Starting…</div>
+</body>
+</html>

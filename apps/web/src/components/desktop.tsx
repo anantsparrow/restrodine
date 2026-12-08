@@ -1,0 +1,134 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { Button } from "./ui";
+
+/** What Restrodine for Windows reports about its connection and its offline copy (see apps/desktop/preload.cjs). */
+export interface DesktopStatus {
+  version: string;
+  mode: "cloud" | "edge" | "starting" | "down";
+  cloudReachable: boolean;
+  registered: boolean;
+  ready: boolean;
+  pending: number;
+  failed: { kind: string; id: string; label: string; error: string }[];
+  lastSyncAt: string | null;
+  deviceCode: string;
+  restaurantName: string;
+  syncing: boolean;
+  updateNeeded: boolean;
+  setupNote: string;
+  printError: string;
+  printers: { address: string; name: string; kind: "windows" | "network" }[];
+}
+
+interface DesktopBridge {
+  version: string;
+  status(): Promise<DesktopStatus>;
+  onStatus(cb: (s: DesktopStatus) => void): () => void;
+  syncNow(): Promise<DesktopStatus>;
+  scanPrinters(): Promise<boolean>;
+}
+
+declare global {
+  interface Window { restrodineDesktop?: DesktopBridge }
+}
+
+export const isDesktop = () => typeof window !== "undefined" && !!window.restrodineDesktop;
+
+export function useDesktopStatus() {
+  const [s, setS] = useState<DesktopStatus | null>(null);
+  useEffect(() => {
+    const d = window.restrodineDesktop;
+    if (!d) return;
+    void d.status().then(setS);
+    return d.onStatus(setS);
+  }, []);
+  return s;
+}
+
+function ago(iso: string | null) {
+  if (!iso) return "never";
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 10) return "just now";
+  if (s < 60) return `${s} seconds ago`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} minute${m === 1 ? "" : "s"} ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} hour${h === 1 ? "" : "s"} ago` : new Date(iso).toLocaleString();
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The connection pill in the header, with the sync panel. Renders nothing outside the Windows app. */
+export function DesktopSync() {
+  const s = useDesktopStatus();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [, tick] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const t = setInterval(() => tick((n) => n + 1), 5000);
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { clearInterval(t); document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  if (!s) return null;
+
+  const offline = s.mode === "edge" || s.mode === "down";
+  const sending = !offline && s.pending > 0;
+  const tone = s.updateNeeded || s.failed.length > 0 ? "bg-bad" : offline ? "bg-warn" : sending || s.syncing ? "bg-brand" : s.registered ? "bg-ok" : "bg-faint";
+  const label = offline
+    ? s.pending > 0 ? `Offline · ${plural(s.pending, "change", "changes")} to send` : "Offline"
+    : sending ? `Sending ${s.pending}…` : s.registered ? "Online" : "Online only";
+
+  let summary: string;
+  if (s.mode === "down") summary = "No internet, and this computer has no offline copy yet. Connect once and sign in to set it up.";
+  else if (offline) summary = "Working offline. Bills, kitchen tickets and the cash register work as usual and go online when the internet is back. Menu, staff and settings can be viewed but not changed.";
+  else if (!s.registered) summary = s.setupNote || "This computer works online only. The owner or a manager signs in here once to set it up for offline billing.";
+  else if (sending) summary = "The internet is back. Sending the work done offline; screens switch back to online when it's done.";
+  else summary = "Online. This computer keeps a copy of the restaurant, so billing carries on if the internet drops.";
+
+  async function sync() {
+    setBusy(true);
+    try { await window.restrodineDesktop?.syncNow(); } finally { setBusy(false); }
+  }
+
+  return (
+    <div ref={box} className="relative">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} title="Connection and sync"
+        className="inline-flex h-8 items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-heading ring-1 ring-inset ring-line hover:bg-subtle">
+        <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden="true" />
+        {label}
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full z-50 mt-1.5 w-[340px] rounded-lg bg-bg p-4 text-sm shadow-pop" role="dialog" aria-label="Connection and sync">
+          <p className="text-ink">{summary}</p>
+          {s.updateNeeded && <p className="mt-2 text-bad">Restrodine was updated online. Install the new version of this app to keep syncing. Nothing made offline is lost.</p>}
+          <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
+            {s.registered && <><dt className="text-muted">This computer</dt><dd className="text-heading">{s.deviceCode}{s.restaurantName ? ` · ${s.restaurantName}` : ""}</dd></>}
+            {s.registered && <><dt className="text-muted">Last synced</dt><dd className="text-heading">{ago(s.lastSyncAt)}</dd></>}
+            {s.registered && <><dt className="text-muted">Waiting to send</dt><dd className="text-heading">{s.pending === 0 ? "Nothing" : plural(s.pending, "change", "changes")}</dd></>}
+            {s.registered && <><dt className="text-muted">Printing</dt><dd className={s.printError ? "text-bad" : "text-heading"}>{s.printError || "Ready on this computer"}</dd></>}
+            <dt className="text-muted">App version</dt><dd className="text-heading">{s.version}</dd>
+          </dl>
+          {s.failed.length > 0 && (
+            <div className="mt-3 rounded-md bg-bad-soft px-3 py-2 text-[13px] text-bad">
+              <p className="font-medium">Couldn&apos;t send {plural(s.failed.length, "item", "items")}. They stay on this computer and are tried again.</p>
+              <ul className="mt-1 space-y-1">
+                {s.failed.map((f) => <li key={f.kind + f.id}><span className="font-medium">{f.label}:</span> {f.error}</li>)}
+              </ul>
+            </div>
+          )}
+          {s.registered && (
+            <div className="mt-4 flex justify-end">
+              <Button size="sm" onClick={sync} busy={busy || s.syncing} disabled={!s.cloudReachable}>{s.cloudReachable ? "Sync now" : "Sync when online"}</Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

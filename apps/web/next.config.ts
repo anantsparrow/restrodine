@@ -10,6 +10,8 @@ const api = process.env.API_INTERNAL_URL ?? "http://localhost:8890";
 
 const config: NextConfig = {
   reactStrictMode: true,
+  // Restrodine for Windows builds into its own folder (apps/desktop/scripts/stage.mjs), so it never disturbs dev.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // Docker image: a self-contained server in .next/standalone (see apps/web/Dockerfile).
   ...(process.env.STANDALONE ? { output: "standalone" as const } : {}),
   poweredByHeader: false,

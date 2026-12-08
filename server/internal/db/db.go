@@ -15,6 +15,11 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
+// Extra migrations for the copy of the database on a Restrodine for Windows computer (change tracking for sync).
+//
+//go:embed edge/*.sql
+var edgeMigrations embed.FS
+
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -34,6 +39,15 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 
 // Migrate applies every migration not yet recorded, each in its own transaction. It returns the names applied.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	return migrate(ctx, pool, migrations, "migrations", "")
+}
+
+// MigrateEdge applies the computer-only migrations, after Migrate.
+func MigrateEdge(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
+	return migrate(ctx, pool, edgeMigrations, "edge", "edge_")
+}
+
+func migrate(ctx context.Context, pool *pgxpool.Pool, fsys embed.FS, dir, prefix string) ([]string, error) {
 	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return nil, err
 	}
@@ -48,14 +62,18 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 	}
 	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock(727001)`)
 
-	names, err := fs.Glob(migrations, "migrations/*.sql")
+	names, err := fs.Glob(fsys, dir+"/*.sql")
 	if err != nil {
 		return nil, err
 	}
 	sort.Strings(names)
 	var applied []string
 	for _, path := range names {
-		name := strings.TrimSuffix(strings.TrimPrefix(path, "migrations/"), ".sql")
+		base := strings.TrimPrefix(path, dir+"/")
+		if strings.HasPrefix(base, ".") {
+			continue // macOS metadata files ("._0001_x.sql") that a tar from a Mac can carry along
+		}
+		name := prefix + strings.TrimSuffix(base, ".sql")
 		var done bool
 		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE name=$1)`, name).Scan(&done); err != nil {
 			return applied, err
@@ -63,7 +81,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) ([]string, error) {
 		if done {
 			continue
 		}
-		sql, err := migrations.ReadFile(path)
+		sql, err := fsys.ReadFile(path)
 		if err != nil {
 			return applied, err
 		}
