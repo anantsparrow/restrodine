@@ -9,6 +9,7 @@ import { money } from "@/lib/format";
 import { QR } from "@/components/qr";
 import { type CartLine, type GuestCheckout, onAccent } from "@/lib/guest";
 import { type Category, type Group, type MenuItem, fromPrice } from "@/lib/menu";
+import { VariantPrices } from "@/components/variant-prices";
 
 /*
  * The self-order kiosk: a touch screen at the counter. One guest at a time, nothing kept between guests.
@@ -288,7 +289,7 @@ function Ordering({ data, token, eatHere, setEatHere, lines, setLines, accent, i
                       ) : null}
                       <div className={`flex flex-1 flex-col p-4 ${it.imageUrl ? "" : "min-h-[112px] pr-14"}`}>
                         <p className="flex items-start gap-2 text-[17px] leading-snug font-semibold text-heading"><span className="mt-[5px]"><DietMark diet={it.diet} size={12} /></span>{it.name}</p>
-                        <p className="mt-auto pt-2 text-[17px] text-heading tabular-nums">{p.from && <span className="text-[14px] text-muted">from </span>}{money(p.price, cur)}</p>
+                        <p className="mt-auto pt-2 text-[17px] text-heading tabular-nums">{it.variants.length > 0 ? <VariantPrices variants={it.variants} currency={cur} className="text-[15px]" /> : money(p.price, cur)}</p>
                       </div>
                       {!it.isAvailable && <span className="absolute top-3 right-3 rounded-lg bg-bg px-2.5 py-1 text-[14px] font-medium text-bad shadow-card">Sold out</span>}
                       {n > 0 && <span className="absolute top-3 right-3 flex h-9 min-w-9 items-center justify-center rounded-full px-2 text-[16px] font-semibold tabular-nums shadow-card" style={{ background: accent, color: ink }}>{n}</span>}

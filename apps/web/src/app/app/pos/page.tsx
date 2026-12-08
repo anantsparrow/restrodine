@@ -20,6 +20,7 @@ import { type Category, type Group, type MenuItem, fromPrice, groupRule, itemGro
 import { MoveDialog, SplitDialog } from "@/components/table-moves";
 import { type Bill, BillSummary, CompDialog, CouponDialog, CoversDialog, DiscountDialog, GstinDialog, PaymentDialog, PaymentList, RefundDialog, VoidPaymentDialog, type Payment } from "@/components/billing";
 import { DELIVERY_STATUS, KOT_STATUS, type Kot, type Order, ORDER_STATUS, minsSince, sentSound, sinceLabel, useLive, useNow } from "@/lib/orders";
+import { VariantPrices } from "@/components/variant-prices";
 
 interface OpenOrder { id: string; tableId: string | null; number: number; type: string; status: string; customerName: string | null; total: number; paymentStatus: string; source: string; createdAt: string }
 interface PosData {
@@ -452,9 +453,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
                         <span className="flex items-start gap-1.5"><DietMark diet={it.diet} size={11} />{it.jain && <JainTag />}<span className="line-clamp-2 flex-1 text-[13px] leading-snug font-medium text-heading">{it.name}</span>{it.code && <span className="shrink-0 rounded bg-subtle px-1 font-mono text-[10px] text-muted">{it.code}</span>}</span>
                         {/* Every size with its price on the tile, so the cashier sees M, L, XL or the 4-piece rate without opening it. */}
                         {it.variants.length > 0 && (
-                          <span className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11.5px] leading-tight text-ink tabular-nums">
-                            {it.variants.map((v) => <span key={v.id} className="whitespace-nowrap"><span className="text-muted">{v.name}</span> {money(v.price, cur)}</span>)}
-                          </span>
+                          <VariantPrices variants={it.variants} currency={cur} className="mt-1.5 text-[11.5px] leading-tight text-ink" />
                         )}
                         <span className="mt-auto flex items-center justify-between pt-1 text-[13px]">
                           <span className="text-ink tabular-nums">{it.variants.length === 0 && money(p.price, cur)}</span>

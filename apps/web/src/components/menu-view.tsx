@@ -5,6 +5,7 @@ import { money } from "@/lib/format";
 import { onAccent } from "@/lib/guest";
 import { type MenuItem, fromPrice } from "@/lib/menu";
 import type { MenuTheme } from "@/lib/menu-themes";
+import { VariantPrices } from "@/components/variant-prices";
 
 /* The parts of the guest menu that change with the theme. The QR menu and the theme preview in
    settings both draw with these, so what an owner picks is exactly what guests see. */
@@ -152,7 +153,7 @@ function Tap({ className, style, children, preview, onOpen, disabled }: { classN
 
 export function Dish({ theme: t, item: it, currency, accent, inCart, canOrder, onOpen, preview }: { theme: MenuTheme; item: MenuItem; currency: string; accent: string; inCart: number; canOrder: boolean; onOpen: () => void; preview?: boolean }) {
   const p = fromPrice(it);
-  const price = <>{p.from && <span className="text-[12px] text-muted">from </span>}{money(p.price, currency)}</>;
+  const price = it.variants.length > 0 ? <VariantPrices variants={it.variants} currency={currency} className="text-[13px] font-normal" /> : <>{money(p.price, currency)}</>;
   const soldOut = !it.isAvailable && <span className="text-[12px] font-medium text-bad">Sold out</span>;
   const add = canOrder && it.isAvailable;
   const r = t.radius;
@@ -167,9 +168,10 @@ export function Dish({ theme: t, item: it, currency, accent, inCart, canOrder, o
             <div className="flex items-baseline gap-2">
               <DietMark diet={it.diet} size={12} />{it.jain && <JainTag />}
               {nameEl(big ? "text-[20px]" : "text-[16px]")}
-              <span className="min-w-4 flex-1 translate-y-[-3px] border-b border-dotted border-line-strong" aria-hidden="true" />
-              <span className="text-[15px] text-heading tabular-nums">{price}</span>
+              {it.variants.length === 0 && <span className="min-w-4 flex-1 translate-y-[-3px] border-b border-dotted border-line-strong" aria-hidden="true" />}
+              {it.variants.length === 0 && <span className="text-[15px] text-heading tabular-nums">{price}</span>}
             </div>
+            {it.variants.length > 0 && <div className="mt-1 text-heading">{price}</div>}
             {it.description && <p className="mt-1 pr-10 text-[13px] text-muted">{it.description}</p>}
             {soldOut}
           </div>
@@ -193,7 +195,7 @@ export function Dish({ theme: t, item: it, currency, accent, inCart, canOrder, o
             <span className="flex items-center gap-1.5"><DietMark diet={it.diet} size={11} />{it.jain && <JainTag />}{soldOut}</span>
             {nameEl("mt-1 line-clamp-2 text-[15px] leading-snug")}
             {!it.imageUrl && it.description && <span className="mt-1 line-clamp-3 text-[12px] text-muted">{it.description}</span>}
-            <span className="mt-auto flex items-center justify-between pt-2">
+            <span className="mt-auto flex items-end justify-between gap-2 pt-2">
               <span className="text-[14px] text-heading tabular-nums">{price}</span>
               {add && <span className="grid h-7 min-w-7 place-items-center rounded-full px-2 text-[13px] font-semibold" style={{ background: accent, color: onAccent(accent) }} aria-hidden="true">{inCart || "+"}</span>}
             </span>

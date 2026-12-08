@@ -1,5 +1,6 @@
 "use client";
 import { itemGroups } from "@/lib/menu";
+import { VariantPrices } from "@/components/variant-prices";
 import { useCallback, useMemo, useState } from "react";
 import { IconArrowLeft, IconPrint, IconSearch } from "@/components/icons";
 import { Mark } from "@/components/logo";
@@ -206,7 +207,7 @@ function TableView({ floor, table, onBack }: { floor: Floor; table: { id: string
               <button type="button" onClick={() => tap(i)} disabled={!i.isAvailable} className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-subtle disabled:opacity-50">
                 <span className="min-w-0 flex-1">
                   <span className="block text-[15px] font-medium text-heading">{i.name}{i.code && <span className="ml-2 font-mono text-[11px] text-faint">{i.code}</span>}</span>
-                  <span className="text-[13px] text-muted tabular-nums">{money(i.variants[0]?.price ?? i.price, cur)}{i.variants.length > 0 ? " +" : ""}{!i.isAvailable ? " · Sold out" : ""}</span>
+                  <span className="block text-[13px] text-muted tabular-nums">{i.variants.length > 0 ? <VariantPrices variants={i.variants} currency={cur} /> : money(i.price, cur)}{!i.isAvailable ? " · Sold out" : ""}</span>
                 </span>
                 {inTicket > 0 ? <span className="grid size-8 place-items-center rounded-full bg-brand text-[13px] font-semibold text-white tabular-nums">{inTicket}</span> : <span className="grid size-8 place-items-center rounded-full text-xl text-brand ring-1 ring-brand/40">+</span>}
               </button>
