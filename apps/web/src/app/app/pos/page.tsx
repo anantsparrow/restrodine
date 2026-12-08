@@ -448,11 +448,17 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
                   return (
                     <li key={it.id}>
                       <button type="button" disabled={!it.isAvailable || !!closed} onClick={() => tapItem(it)}
-                        className={`relative flex h-[92px] w-full flex-col rounded-lg bg-bg p-3 text-left shadow-card ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${active ? "ring-2 ring-brand" : inTicket ? "ring-brand" : "ring-line hover:ring-line-strong"}`}>
+                        className={`relative flex min-h-[92px] w-full flex-col rounded-lg bg-bg p-3 text-left shadow-card ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${active ? "ring-2 ring-brand" : inTicket ? "ring-brand" : "ring-line hover:ring-line-strong"}`}>
                         <span className="flex items-start gap-1.5"><DietMark diet={it.diet} size={11} />{it.jain && <JainTag />}<span className="line-clamp-2 flex-1 text-[13px] leading-snug font-medium text-heading">{it.name}</span>{it.code && <span className="shrink-0 rounded bg-subtle px-1 font-mono text-[10px] text-muted">{it.code}</span>}</span>
-                        <span className="mt-auto flex items-center justify-between text-[13px]">
-                          <span className="text-ink tabular-nums">{p.from && <span className="text-muted">from </span>}{money(p.price, cur)}</span>
-                          {!it.isAvailable ? <span className="text-[12px] text-bad">Sold out</span> : (it.variants.length > 0 || it.groupIds.length > 0) && <span className="text-[11px] text-faint">Options</span>}
+                        {/* Every size with its price on the tile, so the cashier sees M, L, XL or the 4-piece rate without opening it. */}
+                        {it.variants.length > 0 && (
+                          <span className="mt-1.5 flex flex-wrap gap-x-2 gap-y-0.5 text-[11.5px] leading-tight text-ink tabular-nums">
+                            {it.variants.map((v) => <span key={v.id} className="whitespace-nowrap"><span className="text-muted">{v.name}</span> {money(v.price, cur)}</span>)}
+                          </span>
+                        )}
+                        <span className="mt-auto flex items-center justify-between pt-1 text-[13px]">
+                          <span className="text-ink tabular-nums">{it.variants.length === 0 && money(p.price, cur)}</span>
+                          {!it.isAvailable ? <span className="text-[12px] text-bad">Sold out</span> : it.groupIds.length > 0 && <span className="text-[11px] text-faint">Add-ons</span>}
                         </span>
                         {inTicket > 0 && <span className="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full bg-brand text-[11px] font-semibold text-brand-ink">{inTicket}</span>}
                       </button>
