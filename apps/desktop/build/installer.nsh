@@ -10,6 +10,10 @@
     nsExec::Exec '"$INSTDIR\resources\pgsql\bin\pg_ctl.exe" stop -D "$APPDATA\Restrodine\pgdata" -m fast -w -t 20'
   ${EndIf}
   nsExec::Exec 'taskkill /F /IM restrodine-desktop.exe'
+  ; The app window itself too (a copy stuck on a startup error otherwise makes setup say "Restrodine cannot be
+  ; closed"), with everything it started (/T). The installer is Restrodine-Setup-*.exe, so it is not matched.
+  nsExec::Exec 'taskkill /F /T /IM Restrodine.exe'
+  Sleep 1500
 !macroend
 
 !macro customInit
