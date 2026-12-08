@@ -70,7 +70,7 @@ func Load() *Config {
 		Addr:                  get("API_ADDR", ":8890"),
 		WebURL:                strings.TrimRight(get("WEB_URL", "http://localhost:3400"), "/"),
 		APIURL:                strings.TrimRight(get("PUBLIC_API_URL", "http://localhost:8890"), "/"),
-		DesktopManifest:       get("DESKTOP_MANIFEST_URL", "https://sparrowcodes.com/apps/restrodine/latest.json"),
+		DesktopManifest:       get("DESKTOP_MANIFEST_URL", "https://restrodine.net/downloads/latest.json"),
 		DomainTarget:          get("CUSTOM_DOMAIN_TARGET", "domains.restrodine.net"),
 		AppSecret:             get("APP_SECRET", ""),
 		MediaDir:              get("MEDIA_DIR", "data/media"),
