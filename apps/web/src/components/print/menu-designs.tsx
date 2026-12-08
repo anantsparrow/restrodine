@@ -64,8 +64,8 @@ export function MenuPrint({ menu, styleId, accent, restaurant, logoUrl, qr, scre
       <header style={{ display: "flex", alignItems: "center", justifyContent: s.centre ? "center" : "space-between", gap: "6mm", textAlign: s.centre ? "center" : "left", flexDirection: s.centre ? "column" : "row", marginBottom: "4mm" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "4mm", flexDirection: s.centre ? "column" : "row" }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {logoUrl && <img src={logoUrl} alt="" style={{ width: "16mm", height: "16mm", objectFit: "cover", borderRadius: "3mm" }} />}
-          <div><div style={s.title}>{restaurant}</div>{s.centre && <div style={{ color: accent, letterSpacing: ".4em", fontSize: "10pt", marginTop: "2mm" }}>✦ ✦ ✦</div>}</div>
+          {logoUrl && <img src={logoUrl} alt="" style={{ width: "16mm", height: "16mm", objectFit: "contain", borderRadius: "3mm" }} />}
+          <div><div style={{ lineHeight: 1.08, ...s.title }}>{restaurant}</div>{s.centre && <div style={{ color: accent, letterSpacing: ".4em", fontSize: "10pt", marginTop: "2mm" }}>✦ ✦ ✦</div>}</div>
         </div>
         {!s.centre && (
           <div style={{ display: "flex", alignItems: "center", gap: "3mm", fontSize: "8.5pt", color: s.muted, maxWidth: "60mm" }}>
@@ -90,8 +90,14 @@ export function MenuPrint({ menu, styleId, accent, restaurant, logoUrl, qr, scre
                     <div style={{ display: "flex", alignItems: "baseline", gap: "2mm" }}>
                       {it.diet && <span aria-hidden="true" style={{ width: "2.4mm", height: "2.4mm", borderRadius: "50%", background: DIET_DOT[it.diet] ?? "transparent", flexShrink: 0, alignSelf: "center" }} />}
                       <span style={s.name}>{it.name}</span>
-                      {s.leader ? <span style={{ flex: 1, borderBottom: `0.3mm dotted ${s.muted}`, transform: "translateY(-1mm)", minWidth: "4mm" }} /> : <span style={{ flex: 1 }} />}
-                      <span style={{ ...s.price, whiteSpace: "nowrap" }}>{price(it, cur)}</span>
+                      {it.variants.length === 0 && (s.leader ? <span style={{ flex: 1, borderBottom: `0.3mm dotted ${s.muted}`, transform: "translateY(-1mm)", minWidth: "4mm" }} /> : <span style={{ flex: 1 }} />)}
+                      {it.variants.length === 0 && <span style={{ ...s.price, whiteSpace: "nowrap" }}>{price(it, cur)}</span>}
+                    </div>
+                  )}
+                  {/* Sizes go on their own line and wrap, so a long list (Small, Medium, Large, XL) never runs into the next column. */}
+                  {!s.centre && it.variants.length > 0 && (
+                    <div style={{ display: "flex", flexWrap: "wrap", columnGap: "3mm", rowGap: "0.6mm", marginTop: "0.8mm", paddingLeft: it.diet ? "4.4mm" : 0 }}>
+                      {it.variants.map((v) => <span key={v.id ?? v.name} style={{ ...s.price, whiteSpace: "nowrap" }}><span style={{ fontWeight: 400, color: s.muted }}>{v.name}</span> {money(v.price, cur)}</span>)}
                     </div>
                   )}
                   {it.description && <div style={{ ...s.desc, marginTop: "0.6mm" }}>{it.description}</div>}
