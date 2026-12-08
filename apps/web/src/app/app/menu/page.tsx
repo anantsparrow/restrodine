@@ -602,6 +602,9 @@ function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Gro
   const [name, setName] = useState(group.name ?? "");
   const [min, setMin] = useState(String(group.min ?? 0));
   const [max, setMax] = useState(String(group.max ?? 1));
+  // Most groups are either extras (pick any) or a single required choice; custom shows the two numbers.
+  const n0 = group.options?.length ?? 0;
+  const [mode, setMode] = useState<"any" | "one" | "custom">(!group.id ? "any" : group.min === 0 && n0 > 1 && (group.max ?? 1) >= n0 ? "any" : group.min === 1 && group.max === 1 ? "one" : "custom");
   const [options, setOptions] = useState<OptionRow[]>(group.options?.length ? group.options.map((o) => ({ id: o.id, name: o.name, price: o.price ? fromMinor(o.price, currency) : "", isAvailable: o.isAvailable })) : [{ name: "", price: "", isAvailable: true }, { name: "", price: "", isAvailable: true }]);
   const [busy, setBusy] = useState(false);
   const err = useFormError();
@@ -615,10 +618,11 @@ function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Gro
       if (p === null || Number.isNaN(p)) return err.set(new ApiError(400, "invalid_input", `Enter a price for ${o.name || "each choice"}, or leave it empty for free.`, "options"));
       opts.push({ id: o.id, name: o.name, price: p, isAvailable: o.isAvailable });
     }
-    const mx = Math.max(1, Math.min(Number(max) || 1, opts.length || 1));
+    const mx = mode === "any" ? Math.max(1, opts.length) : mode === "one" ? 1 : Math.max(1, Math.min(Number(max) || 1, opts.length || 1));
+    const mn = mode === "any" ? 0 : mode === "one" ? 1 : Math.min(mx, Math.max(0, Number(min) || 0));
     setBusy(true);
     try {
-      const r = await api<{ id?: string }>(group.id ? `/menu/groups/${group.id}` : "/menu/groups", { method: group.id ? "PUT" : "POST", body: { name, min: Math.min(mx, Math.max(0, Number(min) || 0)), max: mx, options: opts } });
+      const r = await api<{ id?: string }>(group.id ? `/menu/groups/${group.id}` : "/menu/groups", { method: group.id ? "PUT" : "POST", body: { name, min: mn, max: mx, options: opts } });
       toast(group.id ? "Add-on group saved" : `${name.trim()} added`);
       onSaved(r?.id ?? group.id);
     } catch (e) {
@@ -631,11 +635,16 @@ function GroupDialog({ group, currency, onClose, onSaved }: { group: Partial<Gro
     <Dialog open onClose={onClose} width={560} title={group.id ? `Edit ${group.name}` : "New add-on group"} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} onClick={() => void save()}>{group.id ? "Save" : "Add group"}</Button></>}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Field id="g-name" label="Name" hint="Guests see this as the question, so phrase it like one." error={err.field("name")}><Input id="g-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Choose your bread" invalid={!!err.field("name")} /></Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div>
+          <p className="mb-1.5 text-sm font-medium text-heading">How many can they pick?</p>
+          <Segmented<"any" | "one" | "custom"> label="How many can they pick" value={mode} onChange={setMode} options={[{ value: "any", label: "Any of them" }, { value: "one", label: "Exactly one" }, { value: "custom", label: "Custom" }]} />
+          <p className="mt-1.5 text-[13px] text-muted">{mode === "any" ? "Extras like cheese, mayo or an extra patty: they can add none, one or several." : mode === "one" ? "A required choice, like the bread or the spice level." : "Set the fewest and most they can pick."}</p>
+        </div>
+        {mode === "custom" && <><div className="grid grid-cols-2 gap-3">
           <Field id="g-min" label="Fewest they must pick" hint="0 makes it optional." error={err.field("min")}><Input id="g-min" type="number" min={0} max={50} value={min} onChange={(e) => setMin(e.target.value)} /></Field>
           <Field id="g-max" label="Most they can pick" error={err.field("max")}><Input id="g-max" type="number" min={1} max={50} value={max} onChange={(e) => setMax(e.target.value)} /></Field>
         </div>
-        <p className="-mt-1 text-[13px] text-muted">Guests see: {groupRule({ min: Math.min(Number(max) || 1, Math.max(0, Number(min) || 0)), max: Math.max(1, Number(max) || 1) })}. For a thali, &ldquo;choose 2 sabzis&rdquo; is 2 and 2.</p>
+        <p className="-mt-1 text-[13px] text-muted">Guests see: {groupRule({ min: Math.min(Number(max) || 1, Math.max(0, Number(min) || 0)), max: Math.max(1, Number(max) || 1) })}. For a thali, &ldquo;choose 2 sabzis&rdquo; is 2 and 2.</p></>}
         <fieldset>
           <legend className="mb-2 text-sm font-medium text-heading">Choices</legend>
           {options.map((o, i) => (
