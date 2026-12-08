@@ -30,7 +30,7 @@ export function AppShell({ groups, bottom, area, workspace, banner, headerRight,
   groups: NavGroup[];
   bottom?: NavItem[];
   area: string;
-  workspace: (me: Me | null) => { name: string; sub: string };
+  workspace: (me: Me | null) => { name: string; sub: string; logoUrl?: string | null };
   banner?: (me: Me) => ReactNode;
   headerRight?: (me: Me | null) => ReactNode;
   children: ReactNode;
@@ -78,7 +78,7 @@ export function AppShell({ groups, bottom, area, workspace, banner, headerRight,
       <MeContext.Provider value={{ me, refreshMe }}>
         <div className="min-h-screen bg-app">
           <aside style={{ width }} className="no-print fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-line bg-bg transition-[width] duration-150 lg:flex">
-            <Workspace me={me} collapsed={collapsed} name={ws.name} sub={ws.sub} />
+            <Workspace me={me} collapsed={collapsed} name={ws.name} sub={ws.sub} logoUrl={ws.logoUrl ?? null} />
             <nav aria-label={area} className="flex-1 overflow-y-auto px-3 py-3">
               {visibleGroups.map((g) => (
                 <div key={g.title ?? "main"} className="mb-4">
@@ -139,7 +139,7 @@ function NavLink({ item, active, collapsed }: { item: NavItem; active: boolean; 
   );
 }
 
-function Workspace({ me, collapsed, name, sub }: { me: Me | null; collapsed: boolean; name: string; sub: string }) {
+function Workspace({ me, collapsed, name, sub, logoUrl }: { me: Me | null; collapsed: boolean; name: string; sub: string; logoUrl: string | null }) {
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -172,7 +172,10 @@ function Workspace({ me, collapsed, name, sub }: { me: Me | null; collapsed: boo
   return (
     <div ref={ref} className="relative flex h-14 shrink-0 items-center border-b border-line px-3">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={`flex h-10 w-full items-center gap-2.5 rounded-md text-left hover:bg-hover ${collapsed ? "justify-center" : "px-2"}`}>
-        <Mark size={26} />
+        {logoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={logoUrl} alt="" className="size-7 shrink-0 rounded-md bg-white object-contain p-0.5 ring-1 ring-line" />
+        ) : <Mark size={26} />}
         {!collapsed && (
           <>
             <span className="min-w-0 flex-1">

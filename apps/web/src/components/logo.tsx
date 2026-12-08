@@ -1,11 +1,15 @@
-/** Mark: a serving cloche on a plate, drawn on a rounded square in the brand colour. */
+/** Restrodine's logo colour. The mark keeps it everywhere, whatever the app's theme. */
+export const LOGO_COLOR = "#3b3a8f";
+
+/** Mark: a cup seen from above, with its handle, on a rounded square. */
 export function Mark({ size = 24, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className={`shrink-0 ${className}`}>
-      <rect width="24" height="24" rx="6" fill="var(--brand)" />
-      <path d="M6 15.5a6 6 0 0 1 12 0Z" fill="var(--brand-ink)" />
-      <circle cx="12" cy="8.4" r="1.1" fill="var(--brand-ink)" />
-      <rect x="4.5" y="16.6" width="15" height="1.6" rx=".8" fill="var(--brand-ink)" />
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <rect width="64" height="64" rx="16" fill={LOGO_COLOR} />
+      <circle cx="30" cy="32" r="19" fill="none" stroke="#fff" strokeWidth="3" />
+      <circle cx="30" cy="32" r="11" fill="#fff" />
+      <path d="M41 32h9a5 5 0 0 1 0 10h-3" stroke="#fff" strokeWidth="4.5" strokeLinecap="round" fill="none" />
+      <path d="M26 30c2-3 6-3 8 0" stroke={LOGO_COLOR} strokeWidth="2.2" strokeLinecap="round" fill="none" />
     </svg>
   );
 }

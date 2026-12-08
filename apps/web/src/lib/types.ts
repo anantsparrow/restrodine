@@ -38,6 +38,8 @@ export interface Restaurant {
   onboarded: boolean;
   /** The restaurant's own verified domain for guest links, such as order.spiceroute.in. */
   domain?: string | null;
+  /** The restaurant's logo (GET /me only). Shown in the sidebar, on bills and on guest pages. */
+  logoUrl?: string | null;
   plan: { id: string; name: string; features: string[]; limits: Record<string, number> };
 }
 

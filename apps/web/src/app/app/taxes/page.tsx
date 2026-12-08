@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { pct } from "@/components/billing";
 import { IconPlus } from "@/components/icons";
@@ -8,13 +9,13 @@ import { api, useApi, useFormError } from "@/lib/client";
 
 interface Settings {
   pricesIncludeTax: boolean; serviceChargeBp: number; serviceChargeTypes: string[]; serviceChargeTaxable: boolean; roundTotal: boolean;
-  billPrefix: string; fyStartMonth: number; billHeader: string; billFooter: string; requireRegister: boolean; upiId: string; payAtTable: boolean; autoClose: boolean;
+  billPrefix: string; fyStartMonth: number; billHeader: string; billFooter: string; requireRegister: boolean; upiId: string; payAtTable: boolean; autoClose: boolean; printLogo: boolean;
 }
 interface Group { id: string; name: string; isDefault: boolean; components: { name: string; rateBp: number }[]; items: number }
 interface Data { settings: Settings; taxGroups: Group[]; taxId: string | null; country: string }
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function Row({ title, hint, children }: { title: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return <div className="flex items-center justify-between gap-6 py-3.5 first:pt-0 last:pb-0"><div className="min-w-0"><p className="text-sm font-medium text-heading">{title}</p>{hint && <p className="text-[13px] text-muted">{hint}</p>}</div>{children}</div>;
 }
 
@@ -106,6 +107,11 @@ export default function TaxesPage() {
         </Card>
 
         <Card title="On the printed bill">
+          <div className="mb-4 border-b border-line pb-4">
+            <Row title="Print logo on bills" hint={<>Your logo from <Link href="/app/settings" className="text-brand hover:underline">Settings</Link>, above the restaurant name. Thermal printers print it in black and white.</>}>
+              <Switch checked={s.printLogo} onChange={(v) => set("printLogo", v)} label="Print logo on bills" />
+            </Row>
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="taxid" label={india ? "GSTIN" : "Tax registration number"} error={err.field("taxId")} hint={india ? "With a GSTIN, bills print as Tax Invoice." : "VAT or sales tax number, if you have one."}>
               <Input id="taxid" value={taxId} onChange={(e) => setTaxId(e.target.value.toUpperCase())} maxLength={30} className="font-mono" />

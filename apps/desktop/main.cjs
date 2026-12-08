@@ -584,7 +584,14 @@ app.whenReady().then(async () => {
   } catch (e) {
     log("start failed", e.stack || e.message);
     if (splashWindow) splashWindow.destroy();
-    dialog.showErrorBox("Restrodine couldn't start", `${e.message}\n\nDetails are in ${LOGS}`);
+    // Show the last error lines of the services' logs, so a photo of this box is enough to find the cause.
+    const tail = ["web.log", "restrodine-desktop.log", "postgres.log"].map((f) => {
+      try {
+        const lines = fs.readFileSync(path.join(LOGS, f), "utf8").split(/\r?\n/).filter((l) => /error|cannot|fatal|panic/i.test(l));
+        return lines.length ? `${f}: ${lines.slice(-2).join(" | ").slice(0, 300)}` : "";
+      } catch { return ""; }
+    }).filter(Boolean).join("\n");
+    dialog.showErrorBox("Restrodine couldn't start", `${e.message}\n${tail ? "\n" + tail + "\n" : ""}\nDetails are in ${LOGS}`);
     quitting = true;
     for (const c of Object.values(children)) { try { c.kill(); } catch {} }
     await stopPostgres();

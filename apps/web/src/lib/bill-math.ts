@@ -14,6 +14,8 @@ export interface OfflineBilling {
   defaultTaxGroup: string | null;
   header: string;
   footer: string;
+  /** Printed above the name on offline slips; null when bills don't show the logo. */
+  logoUrl?: string | null;
 }
 export interface BillLine { gross: number; taxes: TaxRate[] }
 export interface BillMath { subtotal: number; discount: number; service: number; delivery: number; packaging: number; taxTotal: number; rounding: number; total: number; taxes: { name: string; rateBp: number; base: number; amount: number }[] }

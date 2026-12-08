@@ -54,6 +54,27 @@ func (e *escpos) qr(data string) *escpos {
 	return e
 }
 
+// maxRasterBytes caps one printed picture. Printers buffer the whole command before printing, and cheap ones
+// have small buffers; a logo never needs more than this.
+const maxRasterBytes = 64 << 10
+
+// raster prints a 1-bit picture with GS v 0 (normal density), which every ESC/POS printer we support has.
+// It sits on its own line at the left: the caller pads the bitmap to centre it, since not every printer
+// applies ESC a to pictures.
+func (e *escpos) raster(m *monoBitmap) *escpos {
+	if m == nil || len(m.bits) == 0 || len(m.bits) > maxRasterBytes {
+		return e
+	}
+	e.b.Write(rasterHeader(m.w/8, m.h))
+	e.b.Write(m.bits)
+	return e
+}
+
+// rasterHeader is GS v 0 m xL xH yL yH: the row length in bytes, then the height in dots, both little-endian.
+func rasterHeader(rowBytes, height int) []byte {
+	return []byte{0x1d, 0x76, 0x30, 0x00, byte(rowBytes), byte(rowBytes >> 8), byte(height), byte(height >> 8)}
+}
+
 func b2i(v bool) byte {
 	if v {
 		return 1

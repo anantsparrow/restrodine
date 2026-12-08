@@ -1,7 +1,7 @@
 {
   "name": "restrodine-desktop",
   "productName": "Restrodine",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Restrodine for Windows: billing, kitchen tickets and printing that keep working offline.",
   "author": "SparrowHost Technologies Private Limited",
   "homepage": "https://restrodine.net",
@@ -12,7 +12,8 @@
     "stage:win": "node scripts/stage.mjs win32",
     "stage:mac": "node scripts/stage.mjs darwin",
     "dev": "electron .",
-    "dist:win": "node scripts/stage.mjs win32 && electron-builder --win nsis --x64"
+    "verify:win": "node scripts/verify.mjs win32",
+    "dist:win": "node scripts/stage.mjs win32 && node scripts/verify.mjs win32 && electron-builder --win nsis --x64"
   },
   "devDependencies": {
     "electron": "45.6.1",

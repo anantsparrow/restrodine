@@ -797,7 +797,7 @@ function OfflinePanel({ orderRef, data, restaurant, onClose }: { orderRef: strin
     setTendered("");
     toast(change > 0 ? `Paid. Give ${money(change, cur, { exact: true })} change.` : "Paid");
   }
-  const slip = () => printOfflineReceipt(o, { name: restaurant, currency: cur, header: data.billing.header, footer: data.billing.footer }, bill, (v) => money(v, cur, { exact: true }));
+  const slip = () => printOfflineReceipt(o, { name: restaurant, currency: cur, header: data.billing.header, footer: data.billing.footer, logoUrl: data.billing.logoUrl }, bill, (v) => money(v, cur, { exact: true }));
   const kitchenSlip = () => {
     const w = window.open("", "_blank", "width=380,height=600");
     if (!w) return;

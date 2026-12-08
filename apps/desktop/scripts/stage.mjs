@@ -7,7 +7,7 @@
 // Postgres comes from the zonky embedded-postgres binaries (vendor/dl, see README), which include the
 // btree_gist and citext extensions Restrodine needs.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -76,12 +76,34 @@ if (step("web")) {
   const built = join(web, ".next-desktop");
   const dest = join(out, "web");
   rmSync(dest, { recursive: true, force: true });
-  cpSync(join(built, "standalone"), dest, { recursive: true, dereference: true });
+  // Next's standalone output links its packages with pnpm symlinks pointing at this computer's own folders.
+  // cpSync's dereference only follows the top-level link, so copy with cp -L, which turns every link into real files;
+  // a link left behind would point at a path that doesn't exist on the restaurant's PC ("Cannot find module 'next'").
+  if (process.platform === "win32") cpSync(join(built, "standalone"), dest, { recursive: true, dereference: true });
+  else sh("cp", ["-RL", join(built, "standalone") + "/.", dest]);
   cpSync(join(built, "static"), join(dest, ".next-desktop", "static"), { recursive: true });
   cpSync(join(web, "public"), join(dest, "public"), { recursive: true });
+  // With the links made real, Node no longer finds a package's neighbours inside .pnpm (next needs styled-jsx,
+  // @swc/helpers...). Put every package at the top of node_modules too, as npm would; the first version found wins.
+  const nm = join(dest, "node_modules"), store = join(nm, ".pnpm");
+  if (existsSync(store)) {
+    for (const entry of readdirSync(store)) {
+      const inner = join(store, entry, "node_modules");
+      if (!existsSync(inner)) continue;
+      for (const name of readdirSync(inner)) {
+        const pkgs = name.startsWith("@") ? readdirSync(join(inner, name)).map((n) => `${name}/${n}`) : [name];
+        for (const p of pkgs) {
+          if (!existsSync(join(nm, p))) cpSync(join(inner, p), join(nm, p), { recursive: true });
+        }
+      }
+    }
+  }
   // Native image libraries built for this Mac would not load on Windows; Next falls back without them.
   rmSync(join(dest, "node_modules", "sharp"), { recursive: true, force: true });
   rmSync(join(dest, "node_modules", "@img"), { recursive: true, force: true });
+  for (const f of readdirSync(dest, { recursive: true })) {
+    if (lstatSync(join(dest, String(f))).isSymbolicLink()) throw new Error(`web/${f} is still a link; the app would not start on another computer`);
+  }
   console.log("web staged");
 }
 

@@ -11,7 +11,7 @@ import { money } from "@/lib/format";
 import type { Line } from "@/lib/orders";
 
 interface BillDoc {
-  restaurant: { name: string; branch: string; address: string | null; phone: string | null; taxId: string | null; country: string; timezone: string };
+  restaurant: { name: string; branch: string; address: string | null; phone: string | null; taxId: string | null; country: string; timezone: string; logoUrl?: string | null };
   order: { number: number; type: string; status: string; table: string | null; customerName: string | null; customerPhone: string | null; cashier: string | null; createdAt: string;
     deliveryAddress?: string | null; deliveryLandmark?: string | null; driver?: string | null };
   items: Line[]; bill: Bill; currency: string; header: string; footer: string; payUrl?: string;
@@ -56,6 +56,8 @@ export default function BillPrint() {
       </div>
       <article className={`bg-white font-mono leading-snug text-black ring-1 ring-line print:ring-0 ${narrow ? "w-[302px] p-3 text-[12px] print:w-full print:p-0" : "w-[720px] p-10 text-[13px] print:w-full print:p-0"}`}>
         <header className="text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {re.logoUrl && <img src={re.logoUrl} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[60%] object-contain grayscale" />}
           <p className={`font-bold ${narrow ? "text-[15px]" : "text-xl"}`}>{re.name}</p>
           {re.address && <p>{re.address}</p>}
           {re.phone && <p>Tel {re.phone}</p>}

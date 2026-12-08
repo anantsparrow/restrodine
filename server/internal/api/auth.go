@@ -406,7 +406,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	if sess.RestaurantID != nil {
 		t, err := s.loadTenant(r.Context(), u.ID, *sess.RestaurantID)
 		if err == nil {
-			out["restaurant"] = t.public()
+			pub := t.public()
+			pub["logoUrl"] = mediaURL(s.restaurantLogo(r.Context(), t.RestaurantID))
+			out["restaurant"] = pub
 			out["role"] = map[string]any{"name": t.RoleName, "isOwner": t.IsOwner, "permissions": t.permissionList(), "maxDiscountBp": t.MaxDiscountBp}
 			out["access"] = t.access()
 			var hasPin bool

@@ -109,6 +109,10 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 	m := func(v int64) string { return printMoney(v, cur) }
 
 	e := newESCPOS(width)
+	if name, _ := doc["logo"].(string); name != "" {
+		// Font A is 12 dots wide, so the paper is width*12 dots (384 on 58 mm, 576 on 80 mm).
+		e.align(0).raster(s.billLogo(name, width*12))
+	}
 	e.align(1).bold(true).size(2, 2).wrapped(str(re["name"]), width/2).size(1, 1).bold(false)
 	if a := str(re["address"]); a != "" {
 		e.wrapped(a, width)

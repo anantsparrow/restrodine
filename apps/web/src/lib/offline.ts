@@ -145,18 +145,22 @@ export function useOffline(restaurantId: string) {
 }
 
 /** A plain receipt the browser can print with no server: for orders taken offline. */
-export function printOfflineReceipt(o: OfflineOrder, r: { name: string; currency: string; header: string; footer: string }, bill: { subtotal: number; taxes: { name: string; rateBp: number; amount: number }[]; service: number; rounding: number; total: number }, fmt: (v: number) => string) {
+export function printOfflineReceipt(o: OfflineOrder, r: { name: string; currency: string; header: string; footer: string; logoUrl?: string | null }, bill: { subtotal: number; taxes: { name: string; rateBp: number; amount: number }[]; service: number; rounding: number; total: number }, fmt: (v: number) => string) {
   const w = window.open("", "_blank", "width=420,height=640");
   if (!w) return;
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  // The slip is a blank window, so the picture needs a full address; a picture that can't load (offline and
+  // never cached) hides itself rather than printing a broken-image box.
+  const logo = r.logoUrl ? `<img class="logo" src="${esc(new URL(r.logoUrl, window.location.origin).href)}" alt="" onerror="this.remove()">` : "";
   const row = (l: string, v: string, b = false) => `<tr${b ? ' class="b"' : ""}><td>${esc(l)}</td><td class="r">${esc(v)}</td></tr>`;
   w.document.write(`<!doctype html><html><head><title>Receipt</title><style>
     body{font:13px/1.35 ui-monospace,Menlo,Consolas,monospace;width:72mm;margin:0 auto;padding:4mm 0;color:#000}
     h1{font-size:16px;text-align:center;margin:0 0 2px} p{margin:0;text-align:center} table{width:100%;border-collapse:collapse;margin-top:6px}
     td{padding:1px 0;vertical-align:top} .r{text-align:right;white-space:nowrap;padding-left:8px} .b td{font-weight:700;font-size:15px;border-top:1px dashed #000;padding-top:4px}
     hr{border:0;border-top:1px dashed #000;margin:6px 0} @media print{@page{margin:0}}
+    .logo{display:block;max-height:64px;max-width:60%;margin:0 auto 4px;object-fit:contain;filter:grayscale(1)}
   </style></head><body>
-    <h1>${esc(r.name)}</h1>${r.header ? `<p>${esc(r.header)}</p>` : ""}
+    ${logo}<h1>${esc(r.name)}</h1>${r.header ? `<p>${esc(r.header)}</p>` : ""}
     <p>Order slip (offline) · No. O-${o.localNo}</p><p>${esc(new Date(o.createdAt).toLocaleString())}</p>
     ${o.tableName ? `<p>Table ${esc(o.tableName)}</p>` : "<p>Takeaway</p>"}<hr>
     <table>${o.lines.map((l) => row(`${l.quantity} x ${l.name}${l.detail ? ` (${l.detail})` : ""}`, fmt(l.unit * l.quantity))).join("")}</table><hr>

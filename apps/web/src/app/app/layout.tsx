@@ -102,7 +102,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       area="Restaurant"
       groups={GROUPS}
       bottom={BOTTOM}
-      workspace={(me) => ({ name: me?.restaurant?.name ?? (me ? "No restaurant" : "…"), sub: me?.role?.name ?? "" })}
+      workspace={(me) => ({ name: me?.restaurant?.name ?? (me ? "No restaurant" : "…"), sub: me?.role?.name ?? "", logoUrl: me?.restaurant?.logoUrl })}
       banner={(me) => <Banner me={me} />}
       headerRight={(me) => <><DesktopSync /><InstallButton /><PlanPill me={me} /></>}
     >

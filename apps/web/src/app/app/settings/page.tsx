@@ -3,11 +3,12 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { can, useMe } from "@/components/app-shell";
 import { useToast } from "@/components/toast";
+import { ImagePicker } from "@/components/menu-bits";
 import { Banner, Button, Card, Field, Input, PageHeader, Select, Skeleton, Textarea } from "@/components/ui";
 import { api, useApi, useFormError } from "@/lib/client";
 import { COUNTRIES, CURRENCIES, timeZones } from "@/lib/regions";
 
-interface Detail { restaurant: { name: string; email: string | null; phone: string | null; address: string | null; taxId: string | null; country: string; currency: string; timezone: string; currencyLocked?: boolean } }
+interface Detail { restaurant: { name: string; email: string | null; phone: string | null; address: string | null; taxId: string | null; country: string; currency: string; timezone: string; currencyLocked?: boolean; logo?: string | null; logoUrl?: string | null } }
 
 export default function SettingsPage() {
   const { me } = useMe();
@@ -38,9 +39,14 @@ function RestaurantForm() {
   const toast = useToast();
   const zones = useMemo(() => timeZones(), []);
   const [f, setF] = useState<Detail["restaurant"] | null>(null);
+  const [logo, setLogo] = useState<{ name: string; url: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const err = useFormError();
-  useEffect(() => { if (data) setF(data.restaurant); }, [data]);
+  useEffect(() => {
+    if (!data) return;
+    setF(data.restaurant);
+    setLogo(data.restaurant.logo && data.restaurant.logoUrl ? { name: data.restaurant.logo, url: data.restaurant.logoUrl } : null);
+  }, [data]);
   if (!f) return <Card title="Restaurant"><Skeleton className="h-40 w-full" /></Card>;
   const set = (k: keyof Detail["restaurant"]) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
 
@@ -49,7 +55,7 @@ function RestaurantForm() {
     setBusy(true);
     err.clear();
     try {
-      await api("/restaurant", { method: "PATCH", body: f });
+      await api("/restaurant", { method: "PATCH", body: { ...f, logoUrl: undefined, logo: logo?.name ?? null } });
       await refreshMe();
       toast("Restaurant details saved");
     } catch (e) {
@@ -62,7 +68,17 @@ function RestaurantForm() {
     <Card title="Restaurant" description="Shown on bills, invoices and your ordering site.">
       <form onSubmit={save} className="space-y-4">
         {err.general && <Banner tone="bad">{err.general}</Banner>}
-        <Field id="name" label="Name" error={err.field("name")}><Input id="name" required value={f.name} onChange={set("name")} /></Field>
+        <div className="grid gap-4 sm:grid-cols-[112px_1fr]">
+          <div>
+            <p className="mb-1.5 text-sm font-medium text-heading">Logo</p>
+            <ImagePicker url={logo?.url ?? null} onChange={setLogo} aspect="aspect-square" label="Logo" hint="Square" />
+            {err.field("logo") && <p className="mt-1.5 text-[13px] text-bad">{err.field("logo")}</p>}
+          </div>
+          <div className="space-y-4">
+            <Field id="name" label="Name" error={err.field("name")}><Input id="name" required value={f.name} onChange={set("name")} /></Field>
+            <p className="text-[13px] text-muted">Shown in the app, on bills and on your guest pages. A square logo on a plain background prints best.</p>
+          </div>
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="email" label="Contact email" error={err.field("email")}><Input id="email" type="email" value={f.email ?? ""} onChange={set("email")} /></Field>
           <Field id="phone" label="Phone" error={err.field("phone")}><Input id="phone" type="tel" value={f.phone ?? ""} onChange={set("phone")} /></Field>

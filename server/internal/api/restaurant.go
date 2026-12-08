@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -28,7 +29,20 @@ func (s *Server) getRestaurant(w http.ResponseWriter, r *http.Request) error {
 	var used bool
 	_ = s.DB.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM orders WHERE restaurant_id=$1)`, t.RestaurantID).Scan(&used)
 	out["currencyLocked"] = used
+	logo := s.restaurantLogo(r.Context(), t.RestaurantID)
+	out["logo"], out["logoUrl"] = logo, mediaURL(logo)
 	return ok(w, map[string]any{"restaurant": out, "checklist": s.checklist(r.Context(), t, phone, address)})
+}
+
+// restaurantLogo is the restaurant's one logo, kept with the guest-page settings where it started.
+// The app shell, bills and guest pages all read it from there. Nil when there is none.
+func (s *Server) restaurantLogo(ctx context.Context, restaurantID string) *string {
+	var logo *string
+	_ = s.DB.QueryRow(ctx, `SELECT logo FROM ordering_settings WHERE restaurant_id=$1`, restaurantID).Scan(&logo)
+	if logo != nil && *logo == "" {
+		return nil
+	}
+	return logo
 }
 
 // checklist is the first-week list on the home page: each step is done when the data says so, never by ticking.
@@ -71,9 +85,22 @@ func (s *Server) updateRestaurant(w http.ResponseWriter, r *http.Request) error 
 	t := tenantOf(r)
 	var b struct {
 		Name, Email, Phone, Address, Country, Currency, Timezone, TaxID *string
+		// Logo is left alone when absent; null or "" removes it. Raw, because *string can't tell those apart.
+		Logo json.RawMessage
 	}
 	if err := decode(r, &b); err != nil {
 		return err
+	}
+	setLogo := len(b.Logo) > 0
+	var logo *string
+	if setLogo && string(b.Logo) != "null" {
+		if err := json.Unmarshal(b.Logo, &logo); err != nil {
+			return invalid("logo", "Upload the image again.")
+		}
+		var err error
+		if logo, err = s.checkMedia("logo", logo); err != nil {
+			return err
+		}
 	}
 	name := t.Name
 	if b.Name != nil {
@@ -142,6 +169,13 @@ func (s *Server) updateRestaurant(w http.ResponseWriter, r *http.Request) error 
 		t.RestaurantID, name, email, nullable(trim(b.Phone)), nullable(trim(b.Address)), country, currency, tz, nullable(taxID))
 	if err != nil {
 		return err
+	}
+	if setLogo {
+		// The same column the QR-ordering page edits, so there is only ever one logo.
+		if _, err := s.DB.Exec(r.Context(), `INSERT INTO ordering_settings (restaurant_id, logo) VALUES ($1, $2)
+			ON CONFLICT (restaurant_id) DO UPDATE SET logo=EXCLUDED.logo, updated_at=now()`, t.RestaurantID, logo); err != nil {
+			return err
+		}
 	}
 	u := userOf(r)
 	s.audit(r.Context(), &t.RestaurantID, &u.ID, clientIP(r), "restaurant.updated", nil)

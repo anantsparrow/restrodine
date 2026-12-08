@@ -935,7 +935,16 @@ func (s *Server) offlineBilling(ctx context.Context, restaurantID string) (map[s
 	}
 	return map[string]any{"pricesIncludeTax": bs.PricesIncludeTax, "serviceChargeBp": bs.ServiceChargeBp, "serviceChargeTypes": bs.ServiceChargeTypes,
 		"serviceChargeTaxable": bs.ServiceChargeTaxable, "roundTotal": bs.RoundTotal, "taxGroups": groups, "defaultTaxGroup": def,
-		"header": bs.BillHeader, "footer": bs.BillFooter}, rows.Err()
+		"header": bs.BillHeader, "footer": bs.BillFooter, "logoUrl": offlineLogo(s, ctx, restaurantID, bs)}, rows.Err()
+}
+
+// offlineLogo is the logo for slips printed while offline (nil when bills don't show it). The browser
+// has usually cached the picture from the sidebar by then.
+func offlineLogo(s *Server, ctx context.Context, restaurantID string, bs *billingSettings) *string {
+	if !bs.PrintLogo {
+		return nil
+	}
+	return mediaURL(s.restaurantLogo(ctx, restaurantID))
 }
 
 // captainCreateOrder is a POS order taken at a table by a waiter: dine-in only.
