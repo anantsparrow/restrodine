@@ -3,6 +3,14 @@
 // migrations, so a row's JSON (to_jsonb) can be written back with json_populate_record on the other side.
 package syncspec
 
+// Version is the sync contract between the cloud and the Windows app: the newest migration that changed
+// the shape of a synced table in a way an older app can't absorb. A computer syncs only with a cloud on the
+// same Version. Migrations that add tables the app never sees, or add a column with a default to a table
+// the app only downloads (unknown JSON keys are skipped on import), don't need a bump; anything else does:
+// a new NOT NULL column on a table the app uploads, a rename, a dropped column, a changed type, a new
+// synced table. version_test.go checks every later migration against this.
+const Version = "0029_bill_logo"
+
 // Table is one table in the snapshot. Where filters it to one restaurant: $1 is the restaurant id, $2 the
 // computer's code ("D1"). Omit lists columns never sent down (secrets); they arrive as NULL.
 type Table struct {

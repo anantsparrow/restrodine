@@ -258,11 +258,13 @@ func (s *Server) requireDesktop(fn func(w http.ResponseWriter, r *http.Request, 
 
 // ---------------------------------------------------------------- reading: snapshot, live, fetch
 
-// schemaVersion is the newest migration this database has: a computer only takes a snapshot from a
-// cloud on the same version (same columns), and asks to be updated otherwise.
+// schemaVersion is the sync contract this database meets: syncspec.Version once its migrations reach it
+// (later ones that leave synced tables alone don't count), or its newest migration if it is older. A
+// computer only syncs with a cloud on the same version, and asks to be updated otherwise. The cloud and
+// the computer both call this, each on its own database.
 func schemaVersion(ctx context.Context, q dbtx) (string, error) {
 	var v string
-	err := q.QueryRow(ctx, `SELECT coalesce(max(name), '') FROM schema_migrations WHERE name NOT LIKE 'edge\_%'`).Scan(&v)
+	err := q.QueryRow(ctx, `SELECT coalesce(max(name), '') FROM schema_migrations WHERE name NOT LIKE 'edge\_%' AND name <= $1`, syncspec.Version).Scan(&v)
 	return v, err
 }
 
