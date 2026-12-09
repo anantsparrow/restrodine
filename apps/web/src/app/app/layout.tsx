@@ -2,7 +2,9 @@
 import { DesktopSync } from "@/components/desktop";
 import { InstallButton } from "@/components/pwa";
 import Link from "next/link";
-import { AppShell, can, has, type NavGroup, type NavItem } from "@/components/app-shell";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect } from "react";
+import { AppShell, can, has, takesOrders, useMe, type NavGroup, type NavItem } from "@/components/app-shell";
 import { IconBook, IconCard, IconFlame, IconGear, IconGrid, IconHome, IconLock, IconMapPin, IconPhone, IconReceipt, IconRegister, IconUsers, IconCash, IconWallet, IconPercent, IconCalendar, IconScooter, IconUser, IconChart, IconLayers, IconGift, IconScreen, IconMessage, IconGlobe, IconKey, IconPrint, IconDownload } from "@/components/icons";
 import { daysUntil, STATUS } from "@/lib/format";
 import type { Me } from "@/lib/types";
@@ -14,12 +16,13 @@ const GROUPS: NavGroup[] = [
     items: [
       { href: "/app/pos", label: "POS", Icon: IconRegister, show: (me) => can(me, "pos.use") && has(me, "pos") },
       { href: "/captain", label: "Captain app", Icon: IconPhone, show: (me) => (can(me, "orders.manage") || can(me, "pos.use")) && has(me, "pos") && has(me, "tables") },
-      { href: "/app/orders", label: "Orders", Icon: IconReceipt, show: (me) => can(me, "orders.view") },
+      { href: "/app/orders", label: "Orders", Icon: IconReceipt, show: (me) => can(me, "orders.view") && takesOrders(me) },
       { href: "/app/kitchen", label: "Kitchen", Icon: IconFlame, show: (me) => can(me, "kitchen.view") && has(me, "kitchen_display") },
       { href: "/app/tables", label: "Tables", Icon: IconGrid, show: (me) => has(me, "tables", "qr_ordering") },
       { href: "/app/menu", label: "Menu", Icon: IconBook, show: (me) => can(me, "menu.view") && has(me, "menu") },
       { href: "/app/sold-out", label: "Sold out", Icon: IconLayers, show: (me) => has(me, "menu") && (can(me, "menu.manage") || can(me, "kitchen.view") || can(me, "orders.manage") || can(me, "pos.use")) },
       { href: "/app/ordering", label: "Ordering", Icon: IconPhone, show: (me) => can(me, "settings.manage") && has(me, "qr_ordering") },
+      { href: "/app/menu-look", label: "Menu look and QR", Icon: IconPhone, show: (me) => can(me, "settings.manage") && has(me, "qr_menu") && !has(me, "qr_ordering") },
       { href: "/app/kiosks", label: "Kiosks", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "kiosk") },
     ],
   },
@@ -32,7 +35,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/deliveries", label: "Deliveries", Icon: IconScooter, show: (me) => can(me, "delivery.manage") && has(me, "delivery") },
       { href: "/app/customers", label: "Customers", Icon: IconUser, show: (me) => can(me, "customers.view") && has(me, "customers") },
       { href: "/app/loyalty", label: "Loyalty", Icon: IconGift, show: (me) => can(me, "customers.view") && has(me, "loyalty") },
-      { href: "/app/coupons", label: "Coupons", Icon: IconPercent, show: (me) => can(me, "settings.manage") },
+      { href: "/app/coupons", label: "Coupons", Icon: IconPercent, show: (me) => can(me, "settings.manage") && takesOrders(me) },
       { href: "/app/messages", label: "Messages", Icon: IconMessage, show: (me) => can(me, "settings.manage") && has(me, "sms", "whatsapp") },
     ],
   },
@@ -43,8 +46,8 @@ const GROUPS: NavGroup[] = [
       { href: "/app/expenses", label: "Expenses", Icon: IconWallet, show: (me) => can(me, "expenses.manage") && has(me, "expenses") },
       { href: "/app/inventory", label: "Inventory", Icon: IconLayers, show: (me) => can(me, "inventory.view") && has(me, "inventory") },
       { href: "/app/reports", label: "Reports", Icon: IconChart, show: (me) => can(me, "reports.view") && has(me, "reports") },
-      { href: "/app/taxes", label: "Taxes and bills", Icon: IconPercent, show: (me) => can(me, "settings.manage") },
-      { href: "/app/gst", label: "GST and invoices", Icon: IconReceipt, show: (me) => can(me, "settings.manage") && me.restaurant?.country === "IN" },
+      { href: "/app/taxes", label: "Taxes and bills", Icon: IconPercent, show: (me) => can(me, "settings.manage") && takesOrders(me) },
+      { href: "/app/gst", label: "GST and invoices", Icon: IconReceipt, show: (me) => can(me, "settings.manage") && me.restaurant?.country === "IN" && takesOrders(me) },
       { href: "/app/accounting", label: "GST returns and Tally", Icon: IconBook, show: (me) => can(me, "reports.view") && has(me, "accounting_export") },
     ],
   },
@@ -55,12 +58,24 @@ const GROUPS: NavGroup[] = [
       { href: "/app/roles", label: "Roles", Icon: IconLock, show: (me) => can(me, "staff.manage") },
       { href: "/app/branches", label: "Branches", Icon: IconMapPin, show: (me) => can(me, "branches.manage") },
       { href: "/app/print-studio", label: "Print studio", Icon: IconLayers, show: (me) => can(me, "settings.manage") },
-      { href: "/app/integrations", label: "Integrations", Icon: IconCard, show: (me) => can(me, "settings.manage") },
-      { href: "/app/printers", label: "Printers", Icon: IconPrint, show: (me) => can(me, "settings.manage") },
-      { href: "/app/apps", label: "Apps", Icon: IconDownload, show: (me) => can(me, "settings.manage") },
+      { href: "/app/integrations", label: "Integrations", Icon: IconCard, show: (me) => can(me, "settings.manage") && takesOrders(me) },
+      { href: "/app/printers", label: "Printers", Icon: IconPrint, show: (me) => can(me, "settings.manage") && takesOrders(me) },
+      { href: "/app/apps", label: "Apps", Icon: IconDownload, show: (me) => can(me, "settings.manage") && takesOrders(me) },
       { href: "/app/devices", label: "Tills", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "multi_pos") },
       { href: "/app/domain", label: "Domain", Icon: IconGlobe, show: (me) => can(me, "settings.manage") && has(me, "custom_domain") },
       { href: "/app/developers", label: "API and webhooks", Icon: IconKey, show: (me) => can(me, "api.manage") && has(me, "api") },
+    ],
+  },
+  {
+    // Plans with only the digital menu see what the full software adds; each opens the upgrade page.
+    title: "Unlock full Restrodine",
+    items: [
+      { href: "/app/upgrade?to=pos", label: "POS and billing", Icon: IconRegister, locked: true, show: (me) => !!me.restaurant && !takesOrders(me) },
+      { href: "/app/upgrade?to=orders", label: "Table ordering", Icon: IconPhone, locked: true, show: (me) => !!me.restaurant && !takesOrders(me) },
+      { href: "/app/upgrade?to=kitchen", label: "Kitchen", Icon: IconFlame, locked: true, show: (me) => !!me.restaurant && !takesOrders(me) },
+      { href: "/app/upgrade?to=tables", label: "Tables", Icon: IconGrid, locked: true, show: (me) => !!me.restaurant && !takesOrders(me) },
+      { href: "/app/upgrade?to=reports", label: "Reports", Icon: IconChart, locked: true, show: (me) => !!me.restaurant && !takesOrders(me) },
+      { href: "/app/upgrade?to=inventory", label: "Inventory", Icon: IconLayers, locked: true, show: (me) => !!me.restaurant && !takesOrders(me) },
     ],
   },
   { title: "Account", items: [{ href: "/app/billing", label: "Billing", Icon: IconCard, show: (me) => can(me, "billing.manage") }] },
@@ -96,6 +111,29 @@ function PlanPill({ me }: { me: Me | null }) {
   return can(me, "billing.manage") ? <Link href="/app/billing" className={`${cls} hover:bg-subtle`}>{inner}</Link> : <span className={cls}>{inner}</span>;
 }
 
+// Pages that only make sense for plans that take orders. A digital-menu-only plan opening one by its
+// address lands on the upgrade page instead of an error.
+const ORDER_PAGES: Record<string, string> = {
+  "/app/pos": "pos", "/app/register": "pos", "/app/expenses": "pos", "/app/coupons": "pos", "/app/taxes": "pos", "/app/gst": "pos",
+  "/app/printers": "pos", "/app/integrations": "pos", "/app/apps": "pos", "/app/devices": "pos",
+  "/app/orders": "orders", "/app/ordering": "orders", "/app/kiosks": "orders", "/app/deliveries": "orders",
+  "/app/kitchen": "kitchen", "/app/tables": "tables", "/app/reservations": "tables", "/app/waitlist": "tables",
+  "/app/reports": "reports", "/app/today": "reports", "/app/accounting": "reports", "/app/customers": "reports", "/app/loyalty": "reports",
+  "/app/feedback": "reports", "/app/messages": "reports", "/app/inventory": "inventory",
+};
+
+function PlanGate({ children }: { children: React.ReactNode }) {
+  const { me } = useMe();
+  const path = usePathname();
+  const router = useRouter();
+  const key = Object.keys(ORDER_PAGES).find((p) => path === p || path.startsWith(p + "/"));
+  const blocked = !!key && !!me?.restaurant && !takesOrders(me);
+  useEffect(() => {
+    if (blocked && key) router.replace(`/app/upgrade?to=${ORDER_PAGES[key]}`);
+  }, [blocked, key, router]);
+  return blocked ? null : <>{children}</>;
+}
+
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <AppShell
@@ -106,7 +144,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       banner={(me) => <Banner me={me} />}
       headerRight={(me) => <><DesktopSync /><InstallButton /><PlanPill me={me} /></>}
     >
-      {children}
+      <PlanGate>{children}</PlanGate>
     </AppShell>
   );
 }

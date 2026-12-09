@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { takesOrders, useMe } from "@/components/app-shell";
 import { IconPlus } from "@/components/icons";
 import { useToast } from "@/components/toast";
 import { Badge, Banner, Button, Card, Dialog, Field, Input, Menu, PageHeader, Select, SkeletonRows, Switch } from "@/components/ui";
@@ -13,6 +14,7 @@ interface Role { id: string; name: string; isOwner: boolean }
 interface Branch { id: string; name: string }
 
 export default function StaffPage() {
+  const { me } = useMe();
   const { data, loading, reload } = useApi<StaffData>("/staff");
   const roles = useApi<{ roles: Role[] }>("/roles");
   const branches = useApi<{ branches: Branch[] }>("/branches");
@@ -92,7 +94,7 @@ export default function StaffPage() {
         </div>
       </Card>
 
-      <Tills />
+      {takesOrders(me) && <Tills />}
 
       {data && data.invites.length > 0 && (
         <Card title="Pending invites" description="Links work for 7 days. Sending again makes a new link and stops the old one." flush className="mt-6">

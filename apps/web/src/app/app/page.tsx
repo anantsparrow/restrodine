@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { can, has, useMe } from "@/components/app-shell";
+import { useEffect, useState } from "react";
+import { can, has, takesOrders, useMe } from "@/components/app-shell";
 import type { Me } from "@/lib/types";
 import { IconArrowRight, IconCheck } from "@/components/icons";
 import { Badge, Card, Delta, Empty, PageHeader, Skeleton } from "@/components/ui";
@@ -10,6 +10,7 @@ import { useApi } from "@/lib/client";
 import { CYCLE_LABEL, date, daysUntil, money, STATUS } from "@/lib/format";
 import { minsSince, sinceLabel, useLive, useNow } from "@/lib/orders";
 import { countryName } from "@/lib/regions";
+import { menuLink, qrSvg } from "@/lib/qr";
 import type { Restaurant } from "@/lib/types";
 
 interface Detail { restaurant: Restaurant & { email: string | null; phone: string | null; address: string | null; taxId: string | null }; checklist: { key: string; label: string; hint: string; done: boolean; href: string }[] }
@@ -85,9 +86,9 @@ export default function Home() {
   return (
     <div>
       <PageHeader title={`${greeting()}, ${first}`} description={`${r.name} · ${me.role?.name}`} />
-      {r.onboarded && <Today cur={r.currency} />}
+      {r.onboarded && takesOrders(me) && <Today cur={r.currency} />}
       <div className="grid items-start gap-6 lg:grid-cols-[1fr_340px]">
-        <Card title="Your first week" description={data ? (left === 0 ? "All done. Your restaurant is ready for service." : `${steps.length - left} of ${steps.length} done`) : " "} flush>
+        {!takesOrders(me) ? <MenuHome me={me} /> : <Card title="Your first week" description={data ? (left === 0 ? "All done. Your restaurant is ready for service." : `${steps.length - left} of ${steps.length} done`) : " "} flush>
           {data && steps.length > 0 && <div className="h-1 bg-subtle"><div className="h-full bg-brand transition-[width]" style={{ width: `${((steps.length - left) / steps.length) * 100}%` }} /></div>}
           {!data ? (
             <div className="space-y-3 p-5"><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-2/3" /><Skeleton className="h-4 w-1/3" /></div>
@@ -109,7 +110,7 @@ export default function Home() {
               ))}
             </ul>
           )}
-        </Card>
+        </Card>}
 
         <div className="space-y-6">
           <Card title="Plan" actions={can(me, "billing.manage") && <Link href="/app/billing" className="text-[13px] font-medium text-brand hover:underline">Manage</Link>}>
@@ -145,7 +146,7 @@ function StaffHome({ me, first }: { me: Me; first: string }) {
   const tools = [
     { href: "/app/pos", title: "POS", text: "Take orders and payments at the counter.", show: can(me, "pos.use") && has(me, "pos") },
     { href: "/captain", title: "Captain app", text: "Take orders at the table on your phone.", show: (can(me, "orders.manage") || can(me, "pos.use")) && has(me, "pos") && has(me, "tables") },
-    { href: "/app/orders", title: "Orders", text: "Every order, live, from the counter, tables and phones.", show: can(me, "orders.view") },
+    { href: "/app/orders", title: "Orders", text: "Every order, live, from the counter, tables and phones.", show: can(me, "orders.view") && takesOrders(me) },
     { href: "/app/kitchen", title: "Kitchen", text: "Tickets to cook, and marking dishes ready.", show: can(me, "kitchen.view") && has(me, "kitchen_display") },
     { href: "/app/reservations", title: "Reservations", text: "Today's bookings and the waitlist.", show: can(me, "reservations.manage") && has(me, "reservations") },
     { href: "/app/deliveries", title: "Deliveries", text: "Orders to dispatch and drivers.", show: can(me, "delivery.manage") && has(me, "delivery") },
@@ -175,6 +176,39 @@ function StaffHome({ me, first }: { me: Me; first: string }) {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/** Home for plans with only the digital menu: the QR code guests scan, and what the full software adds. */
+function MenuHome({ me }: { me: Me }) {
+  const r = me.restaurant!;
+  const [link, setLink] = useState("");
+  const [svg, setSvg] = useState("");
+  useEffect(() => {
+    const l = menuLink(r.slug, r.domain);
+    setLink(l);
+    void qrSvg(l).then(setSvg);
+  }, [r.slug, r.domain]);
+  const btn = "inline-flex h-9 items-center rounded-md px-3.5 text-sm font-medium ring-1 ring-inset ring-line-strong hover:bg-subtle";
+  return (
+    <div className="space-y-6">
+      <Card title="Your QR menu" description="Guests scan this to see your menu. Edits show up straight away, and printed QR codes never need changing.">
+        <div className="flex flex-wrap items-start gap-5">
+          <div className="size-36 shrink-0 rounded-lg bg-white p-2 ring-1 ring-line [&_svg]:h-full [&_svg]:w-full" role="img" aria-label="QR code for your menu" dangerouslySetInnerHTML={{ __html: svg }} />
+          <div className="min-w-0 flex-1">
+            <a href={link} target="_blank" rel="noreferrer" className="block truncate font-mono text-[13px] text-brand hover:underline">{link}</a>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Link href="/app/menu" className={`${btn} bg-heading text-bg ring-heading hover:bg-heading/90`}>Edit menu</Link>
+              <Link href="/app/menu-look" className={btn}>Menu look and QR</Link>
+              <Link href="/app/print-studio#menu" className={btn}>Print a standee</Link>
+            </div>
+          </div>
+        </div>
+      </Card>
+      <Card title="Run the whole restaurant on Restrodine" description="Billing, KOTs, table ordering from this same QR, kitchen screen and reports. Your menu carries over as it is.">
+        <Link href="/app/upgrade" className="inline-flex items-center gap-1.5 text-sm font-medium text-brand hover:underline">See what the full plan adds <IconArrowRight /></Link>
+      </Card>
     </div>
   );
 }

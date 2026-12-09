@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMe } from "@/components/app-shell";
+import { has, takesOrders, useMe } from "@/components/app-shell";
 import { IconPrint } from "@/components/icons";
 import { Card, type CardContent, DESIGNS, FORMATS, type Format } from "@/components/print/designs";
 import { MenuPrint, MENU_STYLES } from "@/components/print/menu-designs";
@@ -28,10 +28,15 @@ export default function PrintStudio() {
   const { me } = useMe();
   const r = me?.restaurant;
   const feats = r?.plan.features ?? [];
-  const { data: ordering } = useApi<Ordering>("/ordering");
-  const { data: tables } = useApi<TablesData>("/tables");
+  // The menu's look (logo, colour) comes from /menu-look, which every plan with a QR menu can read.
+  const canLook = has(me, "qr_menu", "qr_ordering");
+  const hasTables = has(me, "tables", "qr_ordering");
+  const { data: lookData, error: lookError } = useApi<Ordering>(me && canLook ? "/menu-look" : null);
+  const ordering: Ordering | undefined = lookData ?? (me && (!canLook || lookError) ? { settings: { accent: "#0e7470" }, logoUrl: null, coverUrl: null } : undefined);
+  const { data: tablesData } = useApi<TablesData>(me && hasTables ? "/tables" : null);
+  const tables: TablesData | undefined = tablesData ?? (me && !hasTables ? ({ areas: [], tables: [], slug: r?.slug ?? "" } as unknown as TablesData) : undefined);
   const { data: feedback } = useApi<{ settings: { googleReviewUrl: string | null } }>(feats.includes("feedback") ? "/feedback?days=7" : null);
-  const { data: billing } = useApi<{ settings: { upiId: string } }>("/billing-settings");
+  const { data: billing } = useApi<{ settings: { upiId: string } }>(me && takesOrders(me) ? "/billing-settings" : null);
   const { data: menu } = useApi<MenuData>("/menu");
 
   const [purpose, setPurpose] = useState<Purpose>("tables");
@@ -50,6 +55,10 @@ export default function PrintStudio() {
     const h = window.location.hash.slice(1) as Purpose;
     if (PURPOSES.some((x) => x.value === h)) { setPurpose(h); if (h !== "tables") setFormatId("poster"); }
   }, []);
+  // Without tables there are no table cards: start on the menu QR.
+  useEffect(() => {
+    if (me && !hasTables && purpose === "tables") { setPurpose("menu"); setFormatId("poster"); }
+  }, [me, hasTables, purpose]);
 
   const p = PURPOSES.find((x) => x.value === purpose)!;
   useEffect(() => setText((t) => ({ ...t, headline: p.headline, subline: p.subline })), [p]);
@@ -96,7 +105,7 @@ export default function PrintStudio() {
         <PageHeader title="Print studio" description="Table tents, standees, posters and stickers with your QR codes, and printed menus. Print at home on A4, or send the PDF to a print shop."
           actions={<Button variant="primary" disabled={purpose === "printed-menu" ? !menu : cards.length === 0 || !!missing} onClick={() => window.print()}><IconPrint />Print or save PDF</Button>} />
         <div className="mb-5 flex flex-wrap gap-2">
-          {PURPOSES.filter((x) => !x.feature || feats.includes(x.feature)).filter((x) => x.value !== "upi" || r.currency === "INR").map((x) => (
+          {PURPOSES.filter((x) => !x.feature || feats.includes(x.feature)).filter((x) => x.value !== "tables" || hasTables).filter((x) => x.value !== "upi" || (r.currency === "INR" && takesOrders(me))).map((x) => (
             <button key={x.value} type="button" onClick={() => setPurpose(x.value)} aria-pressed={purpose === x.value}
               className={`h-9 rounded-full px-4 text-sm font-medium ring-1 ring-inset ${purpose === x.value ? "bg-heading text-bg ring-heading" : "text-body ring-line-strong hover:bg-subtle"}`}>{x.label}</button>
           ))}

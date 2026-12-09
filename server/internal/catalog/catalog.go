@@ -15,6 +15,7 @@ type Feature struct {
 
 var Features = []Feature{
 	{Key: "menu", Label: "Menu management", Group: "Ordering", Phase: 1},
+	{Key: "qr_menu", Label: "Digital QR menu (look, logo, QR code)", Group: "Ordering", Phase: 1},
 	{Key: "qr_ordering", Label: "QR menu and table ordering", Group: "Ordering", Phase: 1},
 	{Key: "online_payments", Label: "Online payments from guests", Group: "Ordering", Phase: 1},
 	{Key: "waiter_requests", Label: "Call waiter", Group: "Ordering", Phase: 1},

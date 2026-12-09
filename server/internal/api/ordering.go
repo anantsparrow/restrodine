@@ -342,6 +342,9 @@ func (s *Server) guestMenu(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	open, reason := g.orderingOpen()
+	if !open && g.Kiosk == nil && g.live() && !g.has("qr_ordering") {
+		reason = "" // a menu to look at, nothing more: no line saying ordering is off
+	}
 	_, _, _, online := s.guestGateway(g.Settings)
 	online = online && g.has("online_payments") && g.Settings.PayMode != "later"
 	payMode := g.Settings.PayMode
@@ -1031,4 +1034,61 @@ func mergeIntoRunning(ctx context.Context, q dbtx, orderID string) (string, erro
 		return "", err
 	}
 	return target, nil
+}
+
+// ---------------------------------------------------------------- staff: the menu's look
+
+// getMenuLook and putMenuLook cover only how the guest menu looks: logo, cover, theme, colour and welcome
+// note. Plans with just the digital menu use them; ordering settings stay on /ordering.
+func (s *Server) getMenuLook(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	o, err := s.loadOrdering(r.Context(), t.RestaurantID)
+	if err != nil {
+		return err
+	}
+	return ok(w, map[string]any{
+		"settings": map[string]any{"accent": o.Accent, "theme": o.Theme, "logo": o.Logo, "cover": o.Cover, "welcome": o.Welcome},
+		"logoUrl":  mediaURL(o.Logo), "coverUrl": mediaURL(o.Cover), "slug": t.Slug,
+	})
+}
+
+func (s *Server) putMenuLook(w http.ResponseWriter, r *http.Request) error {
+	t := tenantOf(r)
+	var b struct {
+		Accent  string  `json:"accent"`
+		Theme   string  `json:"theme"`
+		Logo    *string `json:"logo"`
+		Cover   *string `json:"cover"`
+		Welcome string  `json:"welcome"`
+	}
+	if err := decode(r, &b); err != nil {
+		return err
+	}
+	if !hexColor.MatchString(b.Accent) {
+		return invalid("accent", "Use a colour like #0e7470.")
+	}
+	if b.Theme == "" {
+		b.Theme = "classic"
+	}
+	if !menuThemes[b.Theme] {
+		return invalid("theme", "Choose one of the menu themes.")
+	}
+	if len(b.Welcome) > 300 {
+		return invalid("welcome", "Keep the welcome note under 300 characters.")
+	}
+	var err error
+	if b.Logo, err = s.checkMedia("logo", b.Logo); err != nil {
+		return err
+	}
+	if b.Cover, err = s.checkMedia("cover", b.Cover); err != nil {
+		return err
+	}
+	if _, err := s.loadOrdering(r.Context(), t.RestaurantID); err != nil { // makes the row if it's missing
+		return err
+	}
+	if _, err := s.DB.Exec(r.Context(), `UPDATE ordering_settings SET accent=$2, theme=$3, logo=$4, cover=$5, welcome=$6, updated_at=now() WHERE restaurant_id=$1`,
+		t.RestaurantID, strings.ToLower(b.Accent), b.Theme, b.Logo, b.Cover, strings.TrimSpace(b.Welcome)); err != nil {
+		return err
+	}
+	return ok(w, map[string]any{"ok": true})
 }

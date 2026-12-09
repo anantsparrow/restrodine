@@ -91,7 +91,7 @@ function GuestMenuPage() {
   return (
     <div className="mx-auto min-h-dvh max-w-[640px] bg-bg pb-32 text-ink" style={themeStyle(theme, accent)}>
       <MenuHeader theme={theme} r={r} accent={accent} table={data.table}>
-          {!canOrder && <p className="mt-3 rounded-lg bg-subtle px-3 py-2.5 text-[13px] text-muted">{ordering.reason}</p>}
+          {!canOrder && ordering.reason && <p className="mt-3 rounded-lg bg-subtle px-3 py-2.5 text-[13px] text-muted">{ordering.reason}</p>}
           {data.branches && !data.table && (
             <label className="mt-3 flex items-center gap-2 text-[13px] text-muted">
               <span className="shrink-0">Ordering from</span>
@@ -151,7 +151,7 @@ function GuestMenuPage() {
         ))}
         <footer className="px-5 pt-10 text-center text-[12px] text-faint">
           {r.phone && <p>Questions about allergens? Call {r.phone} or ask your server.</p>}
-          <p className="mt-2">Ordering by Restrodine</p>
+          <p className="mt-2">{canOrder || ordering.reason ? "Ordering by Restrodine" : "Menu by Restrodine"}</p>
         </footer>
       </main>
 

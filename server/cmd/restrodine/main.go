@@ -44,7 +44,7 @@ func main() {
 			features         []string
 			limits           map[string]int
 		}
-		core := []string{"menu", "qr_ordering", "online_payments", "waiter_requests", "theme", "pos", "kot", "kitchen_display", "tables", "customers", "reports"}
+		core := []string{"menu", "qr_menu", "qr_ordering", "online_payments", "waiter_requests", "theme", "pos", "kot", "kitchen_display", "tables", "customers", "reports"}
 		growth := append(append([]string{}, core...), "reservations", "delivery", "cash_register", "expenses", "customer_display", "report_export", "inventory", "loyalty")
 		pro := append(append([]string{}, growth...), "multi_branch", "multi_kitchen", "multi_pos", "kiosk", "whatsapp", "sms", "custom_domain", "api", "ai_insights")
 		plans := []plan{

@@ -9,7 +9,7 @@ import { api, type ApiError } from "@/lib/client";
 import { forgetDevice } from "./pwa";
 import type { Me } from "@/lib/types";
 
-export type NavItem = { href: string; label: string; Icon: (p: { className?: string }) => ReactElement; show?: (me: Me) => boolean; exact?: boolean };
+export type NavItem = { href: string; label: string; Icon: (p: { className?: string }) => ReactElement; show?: (me: Me) => boolean; exact?: boolean; locked?: boolean };
 export type NavGroup = { title: string | null; items: NavItem[] };
 
 interface Ctx { me: Me | null; refreshMe: () => Promise<void> }
@@ -21,6 +21,9 @@ export const can = (me: Me | null, perm: string) => !!me?.role && (me.role.isOwn
 
 /** True when the restaurant's plan includes any of the features. */
 export const has = (me: Me | null, ...features: string[]) => features.some((f) => !!me?.restaurant?.plan.features.includes(f));
+
+/** True when the plan takes orders somewhere (POS, phones or a kiosk). Plans with only the digital menu don't. */
+export const takesOrders = (me: Me | null) => has(me, "pos", "qr_ordering", "kiosk");
 
 /**
  * The signed-in frame shared by the restaurant workspace and the platform admin panel:
@@ -130,10 +133,11 @@ function NavLink({ item, active, collapsed }: { item: NavItem; active: boolean; 
         href={href}
         title={collapsed ? label : undefined}
         aria-current={active ? "page" : undefined}
-        className={`group flex h-8 items-center gap-2.5 rounded-md text-sm ${collapsed ? "justify-center" : "px-2.5"} ${active ? "bg-brand-soft font-medium text-brand" : "text-ink hover:bg-hover hover:text-heading"}`}
+        className={`group flex h-8 items-center gap-2.5 rounded-md text-sm ${collapsed ? "justify-center" : "px-2.5"} ${active ? "bg-brand-soft font-medium text-brand" : item.locked ? "text-muted hover:bg-hover hover:text-heading" : "text-ink hover:bg-hover hover:text-heading"}`}
       >
         <Icon className={active ? "text-brand" : "text-faint group-hover:text-muted"} />
         {!collapsed && <span className="flex-1 truncate">{label}</span>}
+        {!collapsed && item.locked && <IconLock className="h-3.5 w-3.5 text-faint" />}
       </Link>
     </li>
   );

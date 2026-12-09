@@ -184,6 +184,9 @@ func (s *Server) adminGetRestaurant(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
+	var menuItems int
+	_ = s.DB.QueryRow(ctx, `SELECT count(*) FROM menu_items WHERE restaurant_id::text=$1`, id).Scan(&menuItems)
+	usage["menuItems"] = menuItems
 	payments, err := s.listPayments(ctx, `WHERE p.restaurant_id::text=$1`, id)
 	if err != nil {
 		return err

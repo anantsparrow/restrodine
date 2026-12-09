@@ -48,6 +48,10 @@ func (s *Server) getBilling(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// A hidden plan given by hand (like Digital menu) is still the restaurant's to renew, so it's listed first.
+	if !current.IsPublic && current.ArchivedAt == nil {
+		plans = append([]*Plan{current}, plans...)
+	}
 	usage, err := s.usage(ctx, t.RestaurantID)
 	if err != nil {
 		return err

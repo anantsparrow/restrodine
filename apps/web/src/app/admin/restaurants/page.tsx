@@ -5,6 +5,7 @@ import { Badge, Button, Card, Empty, Input, PageHeader, Select, SkeletonRows } f
 import { useApi } from "@/lib/client";
 import { date, STATUS } from "@/lib/format";
 import { countryName } from "@/lib/regions";
+import { CreateRestaurant } from "./create";
 
 interface Row { id: string; name: string; ownerName: string; ownerEmail: string; plan: string; status: string; trialEndsAt: string | null; currentPeriodEnd: string | null; billingCycle: string | null; country: string; createdAt: string }
 
@@ -18,11 +19,13 @@ export default function RestaurantsPage() {
     const t = setTimeout(() => { setQuery(q); setPage(1); }, 250);
     return () => clearTimeout(t);
   }, [q]);
-  const { data, loading } = useApi<{ restaurants: Row[]; hasMore: boolean }>(`/admin/restaurants?q=${encodeURIComponent(query)}&status=${status}&page=${page}`);
+  const [creating, setCreating] = useState(false);
+  const { data, loading, reload } = useApi<{ restaurants: Row[]; hasMore: boolean }>(`/admin/restaurants?q=${encodeURIComponent(query)}&status=${status}&page=${page}`);
 
   return (
     <div className="max-w-[1200px]">
-      <PageHeader title="Restaurants" />
+      <PageHeader title="Restaurants" actions={<Button variant="primary" onClick={() => setCreating(true)}>Create restaurant</Button>} />
+      {creating && <CreateRestaurant onClose={() => setCreating(false)} onCreated={() => void reload()} />}
       <div className="mb-4 flex flex-wrap gap-2">
         <Input placeholder="Search by name or owner email" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-[320px]" aria-label="Search" />
         <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="w-44" aria-label="Status">

@@ -8,6 +8,7 @@ import { api, useApi, useFormError } from "@/lib/client";
 import { CYCLE_LABEL, date, dateTime, fromMinor, money, STATUS, toMinor } from "@/lib/format";
 import { countryName } from "@/lib/regions";
 import { priceOf, type Cycle, type Payment, type Plan } from "@/lib/types";
+import { MenuSetup } from "../menu-setup";
 
 interface Detail {
   restaurant: { id: string; name: string; slug: string; ownerName: string; ownerEmail: string; plan: string; planId: string; status: string; billingCycle: Cycle | null; trialEndsAt: string | null; currentPeriodEnd: string | null; country: string; currency: string; createdAt: string };
@@ -43,6 +44,7 @@ export default function RestaurantDetail() {
         { label: r.status === "trialing" ? "Trial ends" : "Paid until", value: r.status === "trialing" ? date(r.trialEndsAt) : date(r.currentPeriodEnd), sub: r.billingCycle ? <span className="text-muted">{CYCLE_LABEL[r.billingCycle]}</span> : undefined },
         { label: "Branches", value: data.usage.branches },
         { label: "Staff", value: data.usage.staff },
+        { label: "Dishes", value: data.usage.menuItems ?? 0 },
       ]} />
 
       <div className="mt-8 grid items-start gap-6 lg:grid-cols-[1fr_320px]">
@@ -66,6 +68,8 @@ export default function RestaurantDetail() {
             </div>
           )}
         </Card>
+        <div className="space-y-6">
+        <MenuSetup id={r.id} slug={r.slug} currency={r.currency} items={data.usage.menuItems ?? 0} onDone={() => void reload()} />
         <Card title="Details">
           <dl className="space-y-2.5 text-[13px]">
             {[["Slug", r.slug], ["Country", countryName(r.country)], ["Currency", r.currency], ["Email", data.contact.email ?? "—"], ["Phone", data.contact.phone ?? "—"], ["Tax number", data.contact.taxId ?? "—"], ["Set up", data.onboarded ? "Finished" : "Not finished"]].map(([k, v]) => (
@@ -73,6 +77,7 @@ export default function RestaurantDetail() {
             ))}
           </dl>
         </Card>
+        </div>
       </div>
 
       <Card title="Activity" description="The last 50 events." flush className="mt-6">
