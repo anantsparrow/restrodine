@@ -101,15 +101,17 @@ export function DesktopSync() {
 
   const offline = s.mode === "edge" || s.mode === "down";
   const sending = !offline && s.pending > 0;
-  const tone = s.updateNeeded || s.failed.length > 0 ? "bg-bad" : offline ? "bg-warn" : sending || s.syncing ? "bg-brand" : s.registered ? "bg-ok" : "bg-faint";
+  const preparing = s.registered && !s.ready;
+  const tone = s.updateNeeded || s.failed.length > 0 ? "bg-bad" : offline || !s.registered ? "bg-warn" : sending || s.syncing || preparing ? "bg-brand" : "bg-ok";
   const label = offline
     ? s.pending > 0 ? `Offline · ${plural(s.pending, "change", "changes")} to send` : "Offline"
-    : sending ? `Sending ${s.pending}…` : s.registered ? "Online" : "Online only";
+    : sending ? `Sending ${s.pending}…` : preparing ? "Getting ready for offline…" : s.syncing ? "Syncing…" : s.registered ? "Online · ready offline" : "Offline not set up";
 
   let summary: string;
   if (s.mode === "down") summary = "No internet, and this computer has no offline copy yet. Connect once and sign in to set it up.";
   else if (offline) summary = "Working offline. Bills, kitchen tickets and the cash register work as usual and go online when the internet is back. Menu, staff and settings can be viewed but not changed.";
-  else if (!s.registered) summary = s.setupNote || "This computer works online only. The owner or a manager signs in here once to set it up for offline billing.";
+  else if (!s.registered) summary = s.setupNote || "This computer works online only for now. It sets itself up for offline billing a few seconds after the owner or a manager signs in here.";
+  else if (preparing) summary = "Downloading the menu, tables, staff and recent orders to this computer. Billing works online meanwhile; offline billing is ready when this finishes.";
   else if (sending) summary = "The internet is back. Sending the work done offline; screens switch back to online when it's done.";
   else summary = "Online. This computer keeps a copy of the restaurant, so billing carries on if the internet drops.";
 

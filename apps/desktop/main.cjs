@@ -310,10 +310,13 @@ async function maybeRegister() {
       log("registered as", r.json.deviceCode);
     } else {
       const msg = r.json?.error || "";
-      state.setupNote = /role|allow|forbidden/i.test(msg)
+      const staff = /role|allow|forbidden|permission/i.test(msg);
+      state.setupNote = staff
         ? "Signed in as staff. The owner or a manager signs in on this computer once to set it up for offline billing and printing."
-        : `Couldn't set up offline billing yet: ${msg}`;
-      log("register failed", msg);
+        : `Couldn't set up offline billing yet: ${msg || `error ${r.status}`}. Trying again in a minute.`;
+      log("register failed", r.status, msg);
+      // Try again later with the same sign-in (a dropped connection or a slow first sync is not final).
+      if (!staff) setTimeout(() => { if (state.lastSession === value) state.lastSession = ""; }, 60000);
     }
   } catch (e) {
     log("register error", e.message);
@@ -343,6 +346,7 @@ function forward(req, res, target, { onNetworkError, keepHost } = {}) {
   const mod = url.protocol === "https:" ? https : http;
   // The web app keeps the window's host, so its redirects point back at this router, not at its own port.
   const headers = { ...req.headers, host: keepHost ? `127.0.0.1:${PROXY_PORT}` : url.host };
+  if (keepHost) { headers["x-forwarded-host"] = `127.0.0.1:${PROXY_PORT}`; headers["x-forwarded-proto"] = "http"; }
   delete headers["connection"];
   const toCloud = target.startsWith(CLOUD_API);
   if (toCloud) {
@@ -473,6 +477,15 @@ function createMain() {
     }
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: "deny" };
+  });
+  // The web server's own address must never reach the window. Next.js builds sign-in redirects from it
+  // (http://localhost:<web port>/login), and a window left there talks to the web server directly: its sign-in
+  // is saved for the wrong address, so this computer is never set up for offline billing, and nothing goes
+  // through the router that switches between the cloud and this computer's copy.
+  session.defaultSession.webRequest.onBeforeRequest({ urls: [`http://localhost:${ports.web}/*`, `http://127.0.0.1:${ports.web}/*`] }, (d, cb) => {
+    const u = new URL(d.url);
+    log("kept in the app:", u.pathname);
+    cb({ redirectURL: ORIGIN + u.pathname + u.search + u.hash });
   });
   mainWindow.webContents.on("will-navigate", (e, url) => {
     if (!own(url)) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
