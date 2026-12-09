@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { AppShell, can, has, takesOrders, useMe, type NavGroup, type NavItem } from "@/components/app-shell";
-import { IconBook, IconCard, IconFlame, IconGear, IconGrid, IconHome, IconLock, IconMapPin, IconPhone, IconReceipt, IconRegister, IconUsers, IconCash, IconWallet, IconPercent, IconCalendar, IconScooter, IconUser, IconChart, IconLayers, IconGift, IconScreen, IconMessage, IconGlobe, IconKey, IconPrint, IconDownload } from "@/components/icons";
+import { IconBook, IconCard, IconFlame, IconGear, IconGrid, IconHome, IconLock, IconMapPin, IconPhone, IconReceipt, IconRegister, IconUsers, IconCash, IconWallet, IconPercent, IconCalendar, IconScooter, IconUser, IconChart, IconLayers, IconGift, IconScreen, IconMessage, IconGlobe, IconKey, IconPrint, IconDownload, IconQr } from "@/components/icons";
 import { daysUntil, STATUS } from "@/lib/format";
 import type { Me } from "@/lib/types";
 
@@ -58,6 +58,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/roles", label: "Roles", Icon: IconLock, show: (me) => can(me, "staff.manage") },
       { href: "/app/branches", label: "Branches", Icon: IconMapPin, show: (me) => can(me, "branches.manage") },
       { href: "/app/print-studio", label: "Print studio", Icon: IconLayers, show: (me) => can(me, "settings.manage") },
+      { href: "/app/order-standees", label: "Order standees", Icon: IconQr, show: (me) => can(me, "settings.manage") && has(me, "qr_menu", "qr_ordering") },
       { href: "/app/integrations", label: "Integrations", Icon: IconCard, show: (me) => can(me, "settings.manage") && takesOrders(me) },
       { href: "/app/printers", label: "Printers", Icon: IconPrint, show: (me) => can(me, "settings.manage") && takesOrders(me) },
       { href: "/app/apps", label: "Apps", Icon: IconDownload, show: (me) => can(me, "settings.manage") && takesOrders(me) },

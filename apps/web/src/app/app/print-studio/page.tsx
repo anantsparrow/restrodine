@@ -4,10 +4,12 @@ import { has, takesOrders, useMe } from "@/components/app-shell";
 import { IconPrint } from "@/components/icons";
 import { Card, type CardContent, DESIGNS, FORMATS, type Format } from "@/components/print/designs";
 import { MenuPrint, MENU_STYLES } from "@/components/print/menu-designs";
+import { Sheets } from "@/components/print/sheets";
 import { Banner, Button, Field, Input, PageHeader, Select, Skeleton, Switch } from "@/components/ui";
 import { useApi } from "@/lib/client";
 import type { MenuData } from "@/lib/menu";
 import { bookLink, menuLink, tableLink, waitLink } from "@/lib/qr";
+import { useQrLinks } from "@/lib/qr-links";
 import type { TablesData } from "@/lib/tables";
 
 type Purpose = "tables" | "menu" | "waitlist" | "review" | "booking" | "upi" | "printed-menu";
@@ -36,6 +38,9 @@ export default function PrintStudio() {
   const { data: tablesData } = useApi<TablesData>(me && hasTables ? "/tables" : null);
   const tables: TablesData | undefined = tablesData ?? (me && !hasTables ? ({ areas: [], tables: [], slug: r?.slug ?? "" } as unknown as TablesData) : undefined);
   const { data: feedback } = useApi<{ settings: { googleReviewUrl: string | null } }>(feats.includes("feedback") ? "/feedback?days=7" : null);
+  // Printed codes use the restaurant's permanent /q/ links. If those can't be loaded, the direct links still work.
+  const qrOn = !!me && has(me, "qr_menu", "qr_ordering", "tables");
+  const { links: qrl, error: qrlError } = useQrLinks((tables?.tables ?? []).map((t) => t.id + t.qrToken).join(","), qrOn);
   const { data: billing } = useApi<{ settings: { upiId: string } }>(me && takesOrders(me) ? "/billing-settings" : null);
   const { data: menu } = useApi<MenuData>("/menu");
 
@@ -71,14 +76,14 @@ export default function PrintStudio() {
   const link = useMemo(() => {
     if (!r || !origin) return "";
     switch (purpose) {
-      case "menu": return menuLink(r.slug, r.domain);
-      case "waitlist": return waitLink(r.slug, r.domain);
-      case "booking": return bookLink(r.slug, r.domain);
+      case "menu": return qrl?.menu ?? (qrlError ? menuLink(r.slug, r.domain) : "");
+      case "waitlist": return qrl?.wait ?? (qrlError ? waitLink(r.slug, r.domain) : "");
+      case "booking": return qrl?.book ?? (qrlError ? bookLink(r.slug, r.domain) : "");
       case "review": return google;
       case "upi": return upiId ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(r.name)}&cu=INR` : "";
       default: return "";
     }
-  }, [purpose, r, origin, google, upiId]);
+  }, [purpose, r, origin, google, upiId, qrl, qrlError]);
 
   const allTables = (tables?.tables ?? []).filter((t) => t.isActive && (area === "all" || t.areaId === area));
   const base: Omit<CardContent, "label" | "qr"> = {
@@ -86,7 +91,7 @@ export default function PrintStudio() {
     headline: text.headline, subline: text.subline, footer: text.footer, showLogo,
   };
   const cards: CardContent[] = purpose === "tables"
-    ? allTables.map((t) => ({ ...base, label: t.name, qr: tableLink(tables!.slug, t.qrToken, r?.domain) }))
+    ? allTables.map((t) => ({ ...base, label: t.name, qr: qrl?.tables[t.id] ?? (qrlError ? tableLink(tables!.slug, t.qrToken, r?.domain) : "") })).filter((c) => c.qr)
     : link ? Array.from({ length: copies }, () => ({ ...base, label: "", qr: link })) : [];
   const sample: CardContent = cards[0] ?? { ...base, label: purpose === "tables" ? "T4" : "", qr: link || `${origin}/r/${r?.slug ?? ""}` };
   const missing = purpose === "review" && !google ? "Add your Google review link under Feedback first." : purpose === "upi" && !upiId ? "Add your UPI ID under Taxes and bills first." : null;
@@ -97,7 +102,8 @@ export default function PrintStudio() {
   // The big preview fits a 560 × 640 box whatever the shape.
   const previewW = Math.min(560, (640 * format.card[0]) / format.card[1]);
 
-  if (!r || !ordering || !tables) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-[480px]" /></div>;
+  const menuQr = qrl?.menu ?? (r ? menuLink(r.slug, r.domain) : "");
+  if (!r || !ordering || !tables || (qrOn && !qrl && !qrlError)) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-[480px]" /></div>;
 
   return (
     <div>
@@ -112,7 +118,7 @@ export default function PrintStudio() {
         </div>
 
         {purpose === "printed-menu" ? (
-          <MenuStudio menu={menu} style={menuStyle} setStyle={setMenuStyle} accent={color} setAccent={setAccent} restaurant={r.name} logoUrl={showLogo ? ordering.logoUrl : null} qr={menuLink(r.slug, r.domain)} showLogo={showLogo} setShowLogo={setShowLogo} />
+          <MenuStudio menu={menu} style={menuStyle} setStyle={setMenuStyle} accent={color} setAccent={setAccent} restaurant={r.name} logoUrl={showLogo ? ordering.logoUrl : null} qr={menuQr} showLogo={showLogo} setShowLogo={setShowLogo} />
         ) : (
           <div className="grid gap-6 xl:grid-cols-[320px_minmax(0,1fr)]">
             <aside className="space-y-4">
@@ -177,7 +183,7 @@ export default function PrintStudio() {
 
       {/* What prints: sheets of paper at real size. Hidden on screen. */}
       {purpose === "printed-menu" ? (
-        menu && <div className="hidden print:block"><MenuPrint menu={menu} styleId={menuStyle} accent={color} restaurant={r.name} logoUrl={showLogo ? ordering.logoUrl : null} qr={menuLink(r.slug, r.domain)} /></div>
+        menu && <div className="hidden print:block"><MenuPrint menu={menu} styleId={menuStyle} accent={color} restaurant={r.name} logoUrl={showLogo ? ordering.logoUrl : null} qr={menuQr} /></div>
       ) : (
         <Sheets format={format} cards={cards} render={(c, flip) => (
           <Card design={design} content={c} accent={color} landscape={land} style={{ width: mm(format.card[0]), height: mm(format.card[1]), borderRadius: formatId === "sticker" ? "4mm" : 0, transform: flip ? "rotate(180deg)" : undefined }} />
@@ -187,33 +193,6 @@ export default function PrintStudio() {
   );
 }
 
-/** Lays cards on sheets of paper, with light cut lines between them. */
-function Sheets({ format, cards, render }: { format: Format; cards: CardContent[]; render: (c: CardContent, flip: boolean) => React.ReactNode }) {
-  const per = format.fold ? 1 : format.cols * format.rows;
-  const pages: CardContent[][] = [];
-  for (let i = 0; i < cards.length; i += per) pages.push(cards.slice(i, i + per));
-  const [w, h] = format.sheet;
-  return (
-    <div className="hidden print:block">
-      <style>{`@page { size: ${w}mm ${h}mm; margin: 0 } @media print { html, body { background: #fff !important } }`}</style>
-      {pages.map((pg, i) => (
-        <div key={i} style={{ width: mm(w), height: mm(h), display: "flex", alignItems: "center", justifyContent: "center", breakAfter: "page", overflow: "hidden" }}>
-          {format.fold ? (
-            <div style={{ display: "flex", flexDirection: "column" }}>
-              {render(pg[0], true)}
-              <div style={{ height: 0, borderTop: "0.2mm dashed #bbb" }} />
-              {render(pg[0], false)}
-            </div>
-          ) : (
-            <div style={{ display: "grid", gridTemplateColumns: `repeat(${format.cols}, ${mm(format.card[0])})`, gridAutoRows: mm(format.card[1]), gap: mm(format.gap) }}>
-              {pg.map((c, j) => <div key={j} style={{ outline: format.gap ? undefined : "0.2mm dashed #ccc" }}>{render(c, false)}</div>)}
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function MenuStudio({ menu, style, setStyle, accent, setAccent, restaurant, logoUrl, qr, showLogo, setShowLogo }: { menu: MenuData | null; style: string; setStyle: (v: string) => void; accent: string; setAccent: (v: string) => void; restaurant: string; logoUrl: string | null; qr: string; showLogo: boolean; setShowLogo: (v: boolean) => void }) {
   const box = useRef<HTMLElement>(null);

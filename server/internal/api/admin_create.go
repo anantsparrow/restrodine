@@ -62,18 +62,45 @@ func (s *Server) adminCreateRestaurant(w http.ResponseWriter, r *http.Request) e
 	if !until.After(time.Now()) {
 		return invalid("paidUntil", "Pick a date in the future.")
 	}
+	res, err := s.createManagedRestaurant(ctx, managedRestaurant{Name: rname, OwnerName: oname, Email: email, Phone: phone, Plan: p, PaidUntil: until, SendEmail: b.SendEmail},
+		userOf(r).ID, clientIP(r), "admin.restaurant_created")
+	if err != nil {
+		return err
+	}
+	return ok(w, res)
+}
+
+type managedRestaurant struct {
+	Name, OwnerName, Email, Phone string
+	Plan                          *Plan
+	PaidUntil                     time.Time
+	SendEmail                     bool
+}
+
+type managedResult struct {
+	ID              string `json:"id"`
+	Slug            string `json:"slug"`
+	SetPasswordLink string `json:"setPasswordLink"`
+	ExistingUser    bool   `json:"existingUser"`
+	Emailed         bool   `json:"emailed"`
+}
+
+// createManagedRestaurant makes a restaurant and its owner for the platform's own staff (admin or sales):
+// active and paid until the date given, onboarding skipped, and a set-password link for a new owner.
+func (s *Server) createManagedRestaurant(ctx context.Context, in managedRestaurant, actorID, ip, action string) (*managedResult, error) {
+	p, until, rname, oname, email, phone := in.Plan, in.PaidUntil, in.Name, in.OwnerName, in.Email, in.Phone
 	cycle := "yearly"
 	if p.PriceYearly == nil && p.PriceMonthly != nil {
 		cycle = "monthly"
 	}
 	settings, err := s.loadSettings(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 	// An email that already has a login keeps it: the new restaurant is added to that person's account.
@@ -85,45 +112,44 @@ func (s *Server) adminCreateRestaurant(w http.ResponseWriter, r *http.Request) e
 		// No one knows this password: the owner sets their own from the link.
 		hash, herr := hashPassword(randomToken(24))
 		if herr != nil {
-			return herr
+			return nil, herr
 		}
 		err = tx.QueryRow(ctx, `INSERT INTO users (email, name, password_hash, email_verified_at) VALUES ($1,$2,$3, now()) ON CONFLICT (email) DO NOTHING RETURNING id`, email, oname, hash).Scan(&userID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return invalid("email", "This email belongs to a disabled account.")
+			return nil, invalid("email", "This email belongs to a disabled account.")
 		}
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rid, err := createRestaurant(ctx, tx, newRestaurant{Name: rname, OwnerID: userID, Email: email, Country: settings.DefaultCountry,
 		Currency: orDefault(p.Currency, settings.DefaultCurrency), Timezone: settings.DefaultTimezone, PlanID: p.ID})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE restaurants SET status='active', trial_ends_at=NULL, billing_cycle=$2, current_period_end=$3, phone=$4, onboarded_at=now() WHERE id=$1`,
 		rid, cycle, until, nullable(phone)); err != nil {
-		return err
+		return nil, err
 	}
 	link := ""
 	if !existing {
 		token := randomToken(32)
 		if _, err := tx.Exec(ctx, `INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ($1,$2, now() + interval '7 days')`, sha256hex(token), userID); err != nil {
-			return err
+			return nil, err
 		}
 		link = s.Cfg.WebURL + "/reset?welcome=1&token=" + token
 	}
 	var slug string
 	if err := tx.QueryRow(ctx, `SELECT slug FROM restaurants WHERE id=$1`, rid).Scan(&slug); err != nil {
-		return err
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return nil, err
 	}
-	u := userOf(r)
-	s.audit(ctx, &rid, &u.ID, clientIP(r), "admin.restaurant_created", map[string]any{"name": rname, "planId": p.ID, "paidUntil": b.PaidUntil, "existingUser": existing})
+	s.audit(ctx, &rid, &actorID, ip, action, map[string]any{"name": rname, "planId": p.ID, "paidUntil": until.Format("2006-01-02"), "existingUser": existing})
 
 	emailed := false
-	if b.SendEmail {
+	if in.SendEmail {
 		body := "Hi " + oname + ",\n\nYour Restrodine account for " + rname + " is ready.\n\n"
 		if link != "" {
 			body += "Choose your password with this link (it works for 7 days):\n" + link + "\n\n"
@@ -132,12 +158,12 @@ func (s *Server) adminCreateRestaurant(w http.ResponseWriter, r *http.Request) e
 		}
 		body += "Your guest menu: " + s.Cfg.WebURL + "/r/" + slug + "\n"
 		if err := s.Mail.Send(email, "Your Restrodine account for "+rname, body); err != nil {
-			log.Printf("admin create restaurant: email to %s: %v", email, err)
+			log.Printf("managed restaurant: email to %s: %v", email, err)
 		} else {
 			emailed = true
 		}
 	}
-	return ok(w, map[string]any{"id": rid, "slug": slug, "setPasswordLink": link, "existingUser": existing, "emailed": emailed})
+	return &managedResult{ID: rid, Slug: slug, SetPasswordLink: link, ExistingUser: existing, Emailed: emailed}, nil
 }
 
 func orDefault(v, def string) string {

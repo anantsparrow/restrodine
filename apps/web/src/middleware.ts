@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-const PROTECTED = ["/app", "/admin", "/security", "/captain"];
+const PROTECTED = ["/app", "/admin", "/security", "/captain", "/sales"];
 /** Pages for signed-out people. Invite and reset links stay reachable: they carry their own token. */
 const SIGNED_OUT_ONLY = ["/login", "/signup", "/forgot"];
 

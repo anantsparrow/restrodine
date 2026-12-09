@@ -8,6 +8,7 @@ import { QR } from "@/components/qr";
 import { Button, Segmented, Skeleton } from "@/components/ui";
 import { useApi } from "@/lib/client";
 import { tableLink } from "@/lib/qr";
+import { useQrLinks } from "@/lib/qr-links";
 import type { TablesData } from "@/lib/tables";
 
 /** A sheet of table cards to print, cut and stand on tables. */
@@ -17,6 +18,9 @@ function Sheet() {
   const area = sp.get("area");
   const { me } = useMe();
   const { data } = useApi<TablesData>(`/tables${branch ? `?branchId=${branch}` : ""}`);
+  const { links: qrLinks, error: qrError } = useQrLinks((data?.tables ?? []).map((t) => t.id + t.qrToken).join(","), !!data);
+  // Offline the permanent links can't be fetched: fall back to the direct table links.
+  const links = qrLinks ?? (qrError && data ? { tables: Object.fromEntries(data.tables.map((t) => [t.id, tableLink(data.slug, t.qrToken, me?.restaurant?.domain)])) as Record<string, string> } : null);
   const [size, setSize] = useState<"4" | "6">("4");
   const [origin, setOrigin] = useState("");
   useEffect(() => setOrigin(window.location.origin), []);
@@ -33,7 +37,7 @@ function Sheet() {
         </div>
         <div className="flex items-center gap-2">
           <Segmented label="Card size" value={size} onChange={setSize} options={[{ value: "4", label: "Large cards" }, { value: "6", label: "Small cards" }]} />
-          <Button variant="primary" disabled={!tables.length} onClick={() => window.print()}><IconPrint />Print</Button>
+          <Button variant="primary" disabled={!tables.length || !links} onClick={() => window.print()}><IconPrint />Print</Button>
         </div>
       </div>
       {!data || !origin ? (
@@ -44,7 +48,7 @@ function Sheet() {
             <div key={t.id} className={`flex break-inside-avoid flex-col items-center justify-center border border-dashed border-line-strong px-4 text-center ${size === "4" ? "py-10" : "py-7"}`}>
               <p className="text-[13px] font-medium tracking-wide text-muted">{name}</p>
               <p className={`mt-1 font-semibold text-heading ${size === "4" ? "text-3xl" : "text-2xl"}`}>{t.name}</p>
-              <QR text={tableLink(data.slug, t.qrToken, me?.restaurant?.domain)} size={size === "4" ? 200 : 150} className="my-4" />
+              {links?.tables[t.id] && <QR text={links.tables[t.id]} size={size === "4" ? 200 : 150} className="my-4" />}
               <p className="text-sm font-medium text-heading">Scan to see the menu and order</p>
               <p className="mt-0.5 text-[12px] text-muted">Your order comes straight to the kitchen</p>
             </div>

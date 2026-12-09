@@ -48,6 +48,7 @@ export const IconStop = ({ className }: P) => base(<rect x="3.75" y="3.75" width
 export const IconCalendar = ({ className }: P) => base(<><rect x="2" y="3" width="12" height="11" rx="1.5" /><path d="M2 6.5h12M5.5 1.75v2.5M10.5 1.75v2.5" /></>, className);
 export const IconGlobe = ({ className }: P) => base(<><circle cx="8" cy="8" r="6.25" /><path d="M1.75 8h12.5M8 1.75c1.75 1.9 2.6 4 2.6 6.25S9.75 12.35 8 14.25C6.25 12.35 5.4 10.25 5.4 8S6.25 3.65 8 1.75Z" /></>, className);
 export const IconGift = ({ className }: P) => base(<><rect x="2" y="5.5" width="12" height="3" rx="0.75" /><path d="M3 8.5v5.25h10V8.5M8 5.5v8.25M8 5.5C7 3 4.5 2.75 4.5 4.25S7 5.5 8 5.5ZM8 5.5c1-2.5 3.5-2.75 3.5-1.25S9 5.5 8 5.5Z" /></>, className);
+export const IconQr = ({ className }: P) => base(<><rect x="2.5" y="2.5" width="4" height="4" rx=".5" /><rect x="9.5" y="2.5" width="4" height="4" rx=".5" /><rect x="2.5" y="9.5" width="4" height="4" rx=".5" /><path d="M9.5 9.5h1.5v1.5M13.5 9.5v4h-2M9.5 13.5h.01" /></>, className);
 export const IconLock = ({ className }: P) => base(<><rect x="3" y="7" width="10" height="7" rx="1.25" /><path d="M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2" /></>, className);
 export const IconUnlock = ({ className }: P) => base(<><rect x="3" y="7" width="10" height="7" rx="1.25" /><path d="M5.25 7V5a2.75 2.75 0 0 1 5.3-1" /></>, className);
 export const IconEye = ({ className }: P) => base(<><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="1.75" /></>, className);

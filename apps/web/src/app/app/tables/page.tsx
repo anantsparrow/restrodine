@@ -9,12 +9,17 @@ import { Badge, Banner, Button, Card, Dialog, Empty, Field, Input, Menu, PageHea
 import { api, useApi, useFormError } from "@/lib/client";
 import type { Table, TablesData } from "@/lib/tables";
 import { downloadQrPng, menuLink, tableLink } from "@/lib/qr";
+import { useQrLinks } from "@/lib/qr-links";
 
 
 export default function TablesPage() {
   const { me } = useMe();
   const [branchId, setBranchId] = useState("");
   const { data, loading, reload } = useApi<TablesData>(`/tables${branchId ? `?branchId=${branchId}` : ""}`);
+  // Printed QR codes use permanent /q/ links; fetched again when a table is added or its QR replaced.
+  const { links: qrLinks, error: qrError } = useQrLinks((data?.tables ?? []).map((t) => t.id + t.qrToken).join(","), !!data);
+  // Offline (Windows app without internet) the permanent links can't be fetched: fall back to the direct ones.
+  const qr = qrLinks ?? (qrError && data ? { menu: menuLink(data.slug, me?.restaurant?.domain), tables: Object.fromEntries(data.tables.map((t) => [t.id, tableLink(data.slug, t.qrToken, me?.restaurant?.domain)])) as Record<string, string> } : null);
   const toast = useToast();
   const [areaFilter, setAreaFilter] = useState("all");
   const [adding, setAdding] = useState(false);
@@ -97,7 +102,7 @@ export default function TablesPage() {
         )}
       </div>
 
-      {data && <TakeawayCard slug={data.slug} domain={me?.restaurant?.domain} />}
+      {data && qr && <TakeawayCard link={qr.menu} />}
 
       {loading && !data ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-44" />)}</div>
@@ -117,7 +122,7 @@ export default function TablesPage() {
                 {manage && (
                   <Menu label={`${t.name} actions`} items={[
                     { label: "Edit", onSelect: () => setEditing(t) },
-                    { label: "Download QR code", onSelect: () => void downloadQrPng(tableLink(data!.slug, t.qrToken, me?.restaurant?.domain), `${t.name}-qr.png`) },
+                    ...(qr?.tables[t.id] ? [{ label: "Download QR code", onSelect: () => void downloadQrPng(qr.tables[t.id], `${t.name}-qr.png`) }] : []),
                     { label: "Replace QR code", onSelect: () => void newQR(t) },
                     { label: "Delete", danger: true, onSelect: () => void remove(t) },
                   ]} />
@@ -125,11 +130,11 @@ export default function TablesPage() {
               </div>
               <div className="flex items-end justify-between gap-3 px-4 pt-2 pb-3.5">
                 {t.isActive ? <Badge tone="ok">Taking orders</Badge> : <Badge>Paused</Badge>}
-                <QR text={tableLink(data!.slug, t.qrToken, me?.restaurant?.domain)} size={76} className="rounded ring-1 ring-line" />
+                {qr?.tables[t.id] ? <QR text={qr.tables[t.id]} size={76} className="rounded ring-1 ring-line" /> : <Skeleton className="size-[76px]" />}
               </div>
               <div className="flex border-t border-line text-[13px]">
                 <a href={tableLink(data!.slug, t.qrToken, me?.restaurant?.domain)} target="_blank" rel="noreferrer" className="flex flex-1 items-center justify-center gap-1.5 py-2 text-muted hover:bg-subtle hover:text-heading"><IconExternal />Open menu</a>
-                <button type="button" onClick={() => void downloadQrPng(tableLink(data!.slug, t.qrToken, me?.restaurant?.domain), `${t.name}-qr.png`)} className="flex flex-1 items-center justify-center gap-1.5 border-l border-line py-2 text-muted hover:bg-subtle hover:text-heading"><IconDownload />PNG</button>
+                <button type="button" disabled={!qr?.tables[t.id]} onClick={() => qr?.tables[t.id] && void downloadQrPng(qr.tables[t.id], `${t.name}-qr.png`)} className="flex flex-1 items-center justify-center gap-1.5 border-l border-line py-2 text-muted hover:bg-subtle hover:text-heading"><IconDownload />PNG</button>
               </div>
             </li>
           ))}
@@ -144,19 +149,16 @@ export default function TablesPage() {
 }
 
 /** The counter or window QR: orders without a table come in as takeaway. */
-function TakeawayCard({ slug, domain }: { slug: string; domain?: string | null }) {
-  const [origin, setOrigin] = useState("");
-  useEffect(() => setOrigin(window.location.origin), []);
-  if (!origin) return null;
+function TakeawayCard({ link }: { link: string }) {
   return (
     <div className="mb-5 flex items-center gap-4 rounded-[10px] bg-bg px-4 py-3 shadow-card ring-1 ring-line">
-      <QR text={menuLink(slug, domain)} size={52} className="rounded ring-1 ring-line" />
+      <QR text={link} size={52} className="rounded ring-1 ring-line" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-heading">Menu link without a table</p>
-        <p className="truncate text-[13px] text-muted">{menuLink(slug, domain)} · for your counter, door or social profiles. Orders from it come in as takeaway when takeaway is on.</p>
+        <p className="truncate text-[13px] text-muted">{link} · for your counter, door or social profiles. Orders from it come in as takeaway when takeaway is on.</p>
       </div>
-      <Button size="sm" onClick={() => void downloadQrPng(menuLink(slug, domain), "menu-qr.png")}><IconDownload />PNG</Button>
-      <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard.writeText(menuLink(slug, domain))}>Copy link</Button>
+      <Button size="sm" onClick={() => void downloadQrPng(link, "menu-qr.png")}><IconDownload />PNG</Button>
+      <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard.writeText(link)}>Copy link</Button>
     </div>
   );
 }

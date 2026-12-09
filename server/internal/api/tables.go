@@ -326,5 +326,9 @@ func (s *Server) newQR(w http.ResponseWriter, r *http.Request) error {
 	if tag.RowsAffected() == 0 {
 		return notFound("That table")
 	}
+	// A new QR retires the printed one: the table's own /q/ code goes too, and a fresh one is made on demand.
+	if _, err := s.DB.Exec(r.Context(), `UPDATE qr_codes SET disabled_at=now() WHERE own AND table_id::text=$1 AND restaurant_id=$2 AND disabled_at IS NULL`, r.PathValue("id"), t.RestaurantID); err != nil {
+		return err
+	}
 	return ok(w, map[string]any{"qrToken": token})
 }

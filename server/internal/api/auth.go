@@ -35,6 +35,7 @@ type User struct {
 	Email         string `json:"email"`
 	Name          string `json:"name"`
 	IsSuperadmin  bool   `json:"isSuperadmin"`
+	IsSales       bool   `json:"isSales"`
 	EmailVerified bool   `json:"emailVerified"`
 	TwoFactor     bool   `json:"twoFactor"`
 }
@@ -119,11 +120,11 @@ func (s *Server) requireUser(fn handler) handler {
 		var u User
 		var sess session
 		err = s.DB.QueryRow(r.Context(), `
-			SELECT s.id, s.restaurant_id, u.id, u.email, u.name, u.is_superadmin,
+			SELECT s.id, s.restaurant_id, u.id, u.email, u.name, u.is_superadmin, u.is_sales,
 			       u.email_verified_at IS NOT NULL, u.totp_enabled_at IS NOT NULL
 			FROM sessions s JOIN users u ON u.id = s.user_id
 			WHERE s.id=$1 AND s.expires_at > now() AND u.disabled_at IS NULL`, sha256hex(c.Value)).
-			Scan(&sess.ID, &sess.RestaurantID, &u.ID, &u.Email, &u.Name, &u.IsSuperadmin, &u.EmailVerified, &u.TwoFactor)
+			Scan(&sess.ID, &sess.RestaurantID, &u.ID, &u.Email, &u.Name, &u.IsSuperadmin, &u.IsSales, &u.EmailVerified, &u.TwoFactor)
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.clearCookie(w)
 			return Err(401, "unauthenticated", "Your session has ended. Sign in again.")

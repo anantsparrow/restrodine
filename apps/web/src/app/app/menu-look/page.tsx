@@ -2,13 +2,14 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useMe } from "@/components/app-shell";
-import { IconDownload, IconExternal, IconPrint } from "@/components/icons";
+import { IconDownload, IconExternal, IconPrint, IconQr } from "@/components/icons";
 import { ImagePicker } from "@/components/menu-bits";
 import { ThemePicker } from "@/components/theme-picker";
 import { useToast } from "@/components/toast";
 import { Banner, Button, Card, Field, Input, PageHeader, Skeleton, Textarea } from "@/components/ui";
 import { api, useApi, useFormError } from "@/lib/client";
-import { downloadQrPng, menuLink, qrSvg } from "@/lib/qr";
+import { downloadQrPng, qrSvg } from "@/lib/qr";
+import { useQrLinks } from "@/lib/qr-links";
 
 interface Look { accent: string; theme: string; logo: string | null; cover: string | null; welcome: string }
 interface LookData { settings: Look; logoUrl: string | null; coverUrl: string | null; slug: string }
@@ -26,6 +27,8 @@ export default function MenuLookPage() {
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState("");
   const [svg, setSvg] = useState("");
+  // The QR encodes the permanent /q/ link; the readable menu link is for sharing.
+  const { links: qr } = useQrLinks();
   const err = useFormError();
   const toast = useToast();
 
@@ -37,10 +40,10 @@ export default function MenuLookPage() {
   }, [data]);
   useEffect(() => {
     if (!r) return;
-    const l = menuLink(r.slug, r.domain);
-    setLink(l);
-    void qrSvg(l).then(setSvg);
-  }, [r]);
+    // The /q/ link is the one to share and print: it never changes, and scans are counted.
+    setLink(qr?.menu ?? "");
+    if (qr) void qrSvg(qr.menu).then(setSvg);
+  }, [r, qr]);
 
   if (loading || !data || !s || !r) return <div className="space-y-4"><Skeleton className="h-10 w-48" /><Skeleton className="h-64" /><Skeleton className="h-64" /></div>;
   const set = <K extends keyof Look>(k: K, v: Look[K]) => setS({ ...s, [k]: v });
@@ -72,7 +75,7 @@ export default function MenuLookPage() {
   return (
     <div className="pb-24">
       <PageHeader title="Menu look and QR" description="How your menu looks when guests scan the QR code on the table."
-        actions={<a href={link} target="_blank" rel="noreferrer"><Button><IconExternal />See guest menu</Button></a>} />
+        actions={<a href={`/r/${r.slug}`} target="_blank" rel="noreferrer"><Button><IconExternal />See guest menu</Button></a>} />
 
       <div className="grid gap-6 xl:grid-cols-2">
         <Card title="Your QR code" description="Guests scan it to see your menu. It never changes, so printed standees keep working when you edit the menu.">
@@ -84,8 +87,9 @@ export default function MenuLookPage() {
               </Field>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={() => void copy()}>Copy link</Button>
-                <Button onClick={() => void downloadQrPng(link, `${r.slug}-menu-qr.png`)}><IconDownload />Download QR</Button>
+                <Button disabled={!qr} onClick={() => qr && void downloadQrPng(qr.menu, `${r.slug}-menu-qr.png`)}><IconDownload />Download QR</Button>
                 <Link href="/app/print-studio#menu"><Button><IconPrint />Print a standee</Button></Link>
+                <Link href="/app/order-standees"><Button variant="primary"><IconQr />Get free standees</Button></Link>
               </div>
             </div>
           </div>
@@ -116,6 +120,7 @@ export default function MenuLookPage() {
             </Field>
           </div>
         </Card>
+        <Standees />
         <div className="xl:col-span-2">
           <ThemePicker value={s.theme || "classic"} onChange={(v) => set("theme", v)} accent={s.accent} slug={data.slug}
             header={{ name: "", address: null, logoUrl: logo?.url ?? null, coverUrl: cover?.url ?? null, welcome: s.welcome }} />
@@ -131,5 +136,27 @@ export default function MenuLookPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** The QR codes linked to this restaurant (its own and standees from Restrodine), with how often each is scanned. */
+function Standees() {
+  const { data } = useApi<{ standees: { code: string; table: string | null; purpose: string; own: boolean; scans: number; thisMonth: number }[]; scansThisMonth: number }>("/standees");
+  if (!data || data.standees.length === 0) return null;
+  const label = (s: { table: string | null; purpose: string; own: boolean }) =>
+    s.table ? `Table ${s.table}` : s.purpose === "wait" ? "Waitlist door" : s.purpose === "book" ? "Booking" : s.own ? "Menu QR" : "Standee";
+  return (
+    <Card title="Your QR codes" description={`Scanned ${data.scansThisMonth.toLocaleString("en-IN")} time${data.scansThisMonth === 1 ? "" : "s"} this month.`} flush className="xl:col-span-2">
+      <div className="overflow-x-auto">
+        <table className="data-table in-card">
+          <thead><tr><th>Where</th><th>Code</th><th className="r">This month</th><th className="r">All time</th></tr></thead>
+          <tbody>
+            {data.standees.map((s) => (
+              <tr key={s.code}><td>{label(s)}</td><td className="font-mono text-[13px] tracking-widest text-muted">{s.code}</td><td className="r num">{s.thisMonth}</td><td className="r num">{s.scans}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }

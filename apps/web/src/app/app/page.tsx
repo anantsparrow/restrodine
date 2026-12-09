@@ -10,7 +10,8 @@ import { useApi } from "@/lib/client";
 import { CYCLE_LABEL, date, daysUntil, money, STATUS } from "@/lib/format";
 import { minsSince, sinceLabel, useLive, useNow } from "@/lib/orders";
 import { countryName } from "@/lib/regions";
-import { menuLink, qrSvg } from "@/lib/qr";
+import { qrSvg } from "@/lib/qr";
+import { useQrLinks } from "@/lib/qr-links";
 import type { Restaurant } from "@/lib/types";
 
 interface Detail { restaurant: Restaurant & { email: string | null; phone: string | null; address: string | null; taxId: string | null }; checklist: { key: string; label: string; hint: string; done: boolean; href: string }[] }
@@ -185,11 +186,11 @@ function MenuHome({ me }: { me: Me }) {
   const r = me.restaurant!;
   const [link, setLink] = useState("");
   const [svg, setSvg] = useState("");
+  const { links: qr } = useQrLinks();
   useEffect(() => {
-    const l = menuLink(r.slug, r.domain);
-    setLink(l);
-    void qrSvg(l).then(setSvg);
-  }, [r.slug, r.domain]);
+    setLink(qr?.menu ?? "");
+    if (qr) void qrSvg(qr.menu).then(setSvg);
+  }, [r.slug, r.domain, qr]);
   const btn = "inline-flex h-9 items-center rounded-md px-3.5 text-sm font-medium ring-1 ring-inset ring-line-strong hover:bg-subtle";
   return (
     <div className="space-y-6">
