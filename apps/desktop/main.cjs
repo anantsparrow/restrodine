@@ -470,11 +470,23 @@ function createMain() {
   });
   mainWindow.removeMenu();
   const own = (u) => u.startsWith(ORIGIN + "/") || u === ORIGIN;
+  // Restrodine's own pages under another local name (localhost, or the web server's own port): bring them
+  // back to the app's address instead of handing them to the browser.
+  const local = (u) => {
+    try {
+      const x = new URL(u);
+      if (!["localhost", "127.0.0.1", "[::1]"].includes(x.hostname)) return null;
+      if (![String(PROXY_PORT), String(ports.web)].includes(x.port)) return null;
+      return ORIGIN + x.pathname + x.search + x.hash;
+    } catch { return null; }
+  };
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (own(url)) {
       // Print views (bills, tickets, QR sheets) open in their own window.
       return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, icon: iconPath(), webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true } } };
     }
+    const back = local(url);
+    if (back) { mainWindow.loadURL(back); return { action: "deny" }; }
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
@@ -488,7 +500,11 @@ function createMain() {
     cb({ redirectURL: ORIGIN + u.pathname + u.search + u.hash });
   });
   mainWindow.webContents.on("will-navigate", (e, url) => {
-    if (!own(url)) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
+    if (own(url)) return;
+    e.preventDefault();
+    const back = local(url);
+    if (back) { log("kept in the app:", url); mainWindow.loadURL(back); return; }
+    if (/^https?:/.test(url)) shell.openExternal(url);
   });
   mainWindow.on("close", (e) => {
     if (!quitting && config.closeToTray) {

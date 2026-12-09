@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { itemGroups } from "@/lib/menu";
 import { VariantPrices } from "@/components/variant-prices";
 import { useCallback, useMemo, useState } from "react";
@@ -56,7 +57,7 @@ export default function Captain() {
             {data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </Select>
         )}
-        <a href="/app?home=1" className="inline-flex h-8 items-center rounded-md px-2.5 text-[13px] font-medium text-muted ring-1 ring-line hover:bg-hover hover:text-heading">Exit</a>
+        <Link href="/app?home=1" className="inline-flex h-8 items-center rounded-md px-2.5 text-[13px] font-medium text-muted ring-1 ring-line hover:bg-hover hover:text-heading">Exit</Link>
        </div>
       </header>
       <div className="mx-auto max-w-[720px]">
