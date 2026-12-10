@@ -6,6 +6,8 @@ package edge
 //   - printers installed in Windows (USB thermal printers, shared printers): address "windows:<name>",
 //     written RAW through the Windows print spooler;
 //   - network printers: address "host:port", over TCP (port 9100);
+//   - Bluetooth printers paired with the Windows computer: address "bt:<MAC>", written to the serial port
+//     Windows made for it (bluetooth_windows.go);
 //   - in the Android app: Bluetooth printers ("bt:<MAC>") and printers on the phone's USB port
 //     ("usb:<vendor>:<product>"), through the app's own print service (RD_NATIVE_PRINT), which talks to
 //     Android's Bluetooth and USB.
@@ -157,6 +159,9 @@ func printOne(j printJob) error {
 	if name, ok := strings.CutPrefix(j.Address, "windows:"); ok {
 		return rawPrint(name, all)
 	}
+	if mac, ok := strings.CutPrefix(j.Address, "bt:"); ok && native.url == "" {
+		return bluetoothPrint(mac, all) // paired with this Windows computer
+	}
 	if strings.HasPrefix(j.Address, "bt:") || strings.HasPrefix(j.Address, "usb:") {
 		return nativePrint(j.Address, all)
 	}
@@ -208,6 +213,7 @@ func (e *Engine) ScanPrinters(ctx context.Context, base, token string) []FoundPr
 			found = append(found, FoundPrinter{Address: "windows:" + name, Name: name, Kind: "windows"})
 		}
 	}
+	found = append(found, bluetoothPrinters()...)
 	found = append(found, nativePrinters(ctx)...)
 	for _, addr := range scanNetwork(ctx) {
 		host, _, _ := net.SplitHostPort(addr)

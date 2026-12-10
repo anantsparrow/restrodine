@@ -440,16 +440,16 @@ func (s *Server) checkPrinter(ctx context.Context, t *Tenant, p *printerIn) erro
 	}
 	p.Address = strings.TrimSpace(p.Address)
 	if addr, kind, ok := deviceAddress(p.Address); ok {
-		// A Bluetooth printer, or one on the phone's USB port: only the Android device it's paired with or
-		// plugged into reaches it.
+		// A Bluetooth printer (paired with a Windows computer or an Android device), or one on a phone's USB
+		// port: only the device it's paired with or plugged into reaches it.
 		if addr == "" {
 			if kind == "bluetooth" {
-				return invalid("address", "Choose a Bluetooth printer paired with the phone or tablet.")
+				return invalid("address", "Choose a Bluetooth printer paired with the computer, phone or tablet.")
 			}
 			return invalid("address", "Choose a printer plugged into the phone or tablet.")
 		}
 		if p.AgentID == nil || *p.AgentID == "" {
-			return invalid("address", "Choose the phone or tablet this printer is connected to, under \"Print agent\".")
+			return invalid("address", "Choose the computer, phone or tablet this printer is connected to, under \"Print agent\".")
 		}
 		p.Address = addr
 	} else if name, ok := strings.CutPrefix(p.Address, "windows:"); ok {

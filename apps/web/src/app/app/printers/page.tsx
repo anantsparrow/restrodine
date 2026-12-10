@@ -207,7 +207,7 @@ function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer |
           }}>
             <option value="network">Network (Wi-Fi or cable, IP address)</option>
             <option value="usb">USB, on the Windows computer</option>
-            <option value="bt">Bluetooth, paired with an Android phone or tablet</option>
+            <option value="bt">Bluetooth, paired with the Windows computer or an Android phone</option>
             <option value="phone-usb">USB, on an Android phone or tablet</option>
           </Select>
         </Field>
@@ -216,7 +216,7 @@ function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer |
           <Field id="pr-name" label="Name" error={err.field("name")}><Input id="pr-name" value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder={f.role === "receipt" ? "Counter" : "Kitchen"} maxLength={60} autoFocus /></Field>
           {via === "bt" || via === "phone-usb" ? (
             <Field id="pr-addr" label={via === "bt" ? "Bluetooth printer" : "Printer on the USB port"}
-              hint={onDevice.length ? "Found by the Restrodine app on the print agent's phone or tablet." : via === "bt" ? "Pair the printer in the phone's Bluetooth settings, open the Restrodine app, then tap Search again." : "Plug the printer into the phone with an OTG cable, open the Restrodine app, then tap Search again."}
+              hint={onDevice.length ? "Found by the Restrodine app on the print agent's computer, phone or tablet." : via === "bt" ? "Pair the printer in the Bluetooth settings of the Windows computer or phone, open the Restrodine app, then tap Search again." : "Plug the printer into the phone with an OTG cable, open the Restrodine app, then tap Search again."}
               error={err.field("address")}>
               <Select id="pr-addr" value={f.address} onChange={(e) => set({ address: e.target.value })}>
                 {!onDevice.some((i) => i.address === f.address) && <option value={f.address}>{f.address.replace(/^(bt|usb):/, "") || "No printer found yet"}</option>}
