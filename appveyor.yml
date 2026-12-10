@@ -1,0 +1,67 @@
+# Builds the Android app (APK) on AppVeyor, like the Windows add-in in the exebutton repo.
+# The APK appears under the build's Artifacts tab.
+#
+# Signing: set these as environment variables in the AppVeyor project (Settings > Environment, tick "secure"):
+#   ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# Phones only take an update signed with the same key, so the key must never change. Without them the APK is
+# signed with a throwaway key and can't update an installed app.
+version: 0.1.{build}
+image: Ubuntu2204
+skip_tags: true
+branches:
+  only: [android-app, main]
+
+environment:
+  RD_ANDROID_VERSION: 0.1.0
+  GO_VERSION: 1.26.0
+  NODE_VERSION: 22
+  GRADLE_VERSION: 8.11.1
+  ANDROID_HOME: /home/appveyor/android-sdk
+  ANDROID_SDK_ROOT: /home/appveyor/android-sdk
+
+install:
+  - sh: |
+      set -e
+      export RD_ANDROID_VERSION_CODE=$APPVEYOR_BUILD_NUMBER
+      cd $HOME
+      # Go
+      curl -fsSL https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz | tar xz
+      # Java 17
+      mkdir -p jdk && curl -fsSL "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse" | tar xz -C jdk --strip-components=1
+      # Gradle
+      curl -fsSL -o gradle.zip https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip && unzip -q gradle.zip
+      # Android SDK, NDK, CMake
+      mkdir -p $ANDROID_HOME/cmdline-tools && curl -fsSL -o clt.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+      unzip -q clt.zip -d $ANDROID_HOME/cmdline-tools && mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest
+  - sh: |
+      set -e
+      export JAVA_HOME=$HOME/jdk PATH=$HOME/jdk/bin:$PATH
+      yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+      $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > /dev/null
+  - sh: source ~/.nvm/nvm.sh && nvm install $NODE_VERSION > /dev/null && nvm use $NODE_VERSION && corepack enable && node -v
+
+build_script:
+  - sh: |
+      set -e
+      source ~/.nvm/nvm.sh && nvm use $NODE_VERSION > /dev/null
+      export JAVA_HOME=$HOME/jdk PATH=$HOME/go/bin:$HOME/jdk/bin:$HOME/gradle-${GRADLE_VERSION}/bin:$PATH
+      export RD_ANDROID_VERSION_CODE=$APPVEYOR_BUILD_NUMBER
+      cd $APPVEYOR_BUILD_FOLDER/apps/web && pnpm install --frozen-lockfile
+      cd $APPVEYOR_BUILD_FOLDER && node apps/android/scripts/stage.mjs
+      if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+        echo "$ANDROID_KEYSTORE_B64" | base64 -d > $HOME/release.jks
+        export RD_KEYSTORE_FILE=$HOME/release.jks RD_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" RD_KEY_ALIAS="$ANDROID_KEY_ALIAS" RD_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+      else
+        echo "WARNING: no release key set: this APK is signed with a throwaway key and can't update an installed app."
+      fi
+      cd apps/android && gradle --no-daemon assembleRelease
+      cd $APPVEYOR_BUILD_FOLDER && cp apps/android/app/build/outputs/apk/release/app-release.apk restrodine-${RD_ANDROID_VERSION}.apk
+      sha256sum restrodine-${RD_ANDROID_VERSION}.apk | tee restrodine-${RD_ANDROID_VERSION}.apk.sha256
+
+test: off
+
+artifacts:
+  - path: restrodine-*.apk
+    name: RestrodineAndroid
+  - path: restrodine-*.apk.sha256
+    name: Checksum
