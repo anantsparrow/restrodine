@@ -210,6 +210,7 @@ func (s *Server) Routes() http.Handler {
 	h("GET /desktop/live", s.requireDesktop(s.desktopLive))
 	h("POST /desktop/fetch", s.requireDesktop(s.desktopFetch))
 	h("POST /desktop/push", s.requireDesktop(s.desktopPush))
+	h("POST /desktop/print-agent", s.requireDesktop(s.desktopHealPrinting))
 
 	// Phase 3: taxes, register, expenses
 	tenant("GET /billing-settings", "settings.manage", opsFeature, s.getBillingSettings)

@@ -211,6 +211,7 @@ const state = {
   edge: null, // the local API's sync status
   setupNote: "",
   lastSession: "",
+  lastRegisterAt: 0,
 };
 
 function edgeCall(p, method = "GET", body) {
@@ -302,8 +303,16 @@ async function maybeRegister() {
   if (state.mode !== "cloud" || (state.edge && state.edge.registered && state.edge.printReady)) return;
   const cookies = await session.defaultSession.cookies.get({ url: ORIGIN, name: "rd_session" });
   const value = cookies[0]?.value;
-  if (!value || value === state.lastSession) return;
+  if (!value && !state.noSessionLogged) {
+    state.noSessionLogged = true;
+    log("not set up: waiting for the owner or a manager to sign in");
+  }
+  if (value) state.noSessionLogged = false;
+  // Same sign-in as last time: try again only after a minute (printing removed online, a dropped connection).
+  if (!value || (value === state.lastSession && Date.now() - state.lastRegisterAt < 60000)) return;
+  if (value === state.lastSession && state.setupNote.startsWith("Signed in as staff")) return;
   state.lastSession = value;
+  state.lastRegisterAt = Date.now();
   try {
     const r = await edgeCall("/register", "POST", { session: value, installId: config.installId, name: os.hostname() });
     if (r.status === 200) {

@@ -77,25 +77,13 @@ func (s *Server) registerDesktop(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The computer prints by itself: it is also the restaurant's print agent, made here so nobody has to
 	// install or pair anything. Its branch is the first one the manager works in.
-	printToken := "rdp_" + randomToken(24)
-	tag, err := tx.Exec(ctx, `UPDATE print_agents a SET token_hash=$2, token_hint=$3, name=$4
-		FROM desktop_devices d WHERE d.id=$1 AND a.id=d.print_agent_id`, id, sha256hex(printToken), printToken[len(printToken)-4:], truncate(name, 60))
+	var userID *string
+	if u != nil {
+		userID = &u.ID
+	}
+	printToken, err := desktopPrintAgent(ctx, tx, id, t.RestaurantID, name, userID, t.BranchIDs)
 	if err != nil {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		var agentID string
-		err = tx.QueryRow(ctx, `INSERT INTO print_agents (restaurant_id, branch_id, name, token_hash, token_hint, created_by)
-			SELECT $1, b.id, $2, $3, $4, $5 FROM branches b
-			WHERE b.restaurant_id=$1 AND ($6::text[] IS NULL OR b.id::text = ANY($6::text[]))
-			ORDER BY b.created_at LIMIT 1 RETURNING id`,
-			t.RestaurantID, truncate(name, 60), sha256hex(printToken), printToken[len(printToken)-4:], u.ID, t.BranchIDs).Scan(&agentID)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE desktop_devices SET print_agent_id=$2 WHERE id=$1`, id, agentID); err != nil {
-			return err
-		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
@@ -149,6 +137,9 @@ func (s *Server) agentFound(w http.ResponseWriter, r *http.Request, a agentCtx) 
 	}
 	raw, _ := json.Marshal(list)
 	ctx := r.Context()
+	if err := adoptPrinters(ctx, s.DB, a.RestaurantID, a.BranchID, a.ID); err != nil {
+		return err
+	}
 	var autoDone bool
 	if err := s.DB.QueryRow(ctx, `UPDATE print_agents SET found=$2, found_at=now() WHERE id=$1 RETURNING auto_added`, a.ID, raw).Scan(&autoDone); err != nil {
 		return err
@@ -1096,3 +1087,65 @@ var (
 	paper58 = regexp.MustCompile(`(?i)(^|[^0-9])58(\s?mm)?([^0-9]|$)`)
 	paper80 = regexp.MustCompile(`(?i)(^|[^0-9])80(\s?mm)?([^0-9]|$)`)
 )
+
+// desktopPrintAgent gives a computer a new print key, making its print agent if it has none (removed online,
+// say), and hands it the branch's printers that have no computer. branchIDs limits the branch (nil: any).
+func desktopPrintAgent(ctx context.Context, tx pgx.Tx, deviceID, restaurantID, name string, userID *string, branchIDs []string) (string, error) {
+	printToken := "rdp_" + randomToken(24)
+	var agentID, branchID string
+	err := tx.QueryRow(ctx, `UPDATE print_agents a SET token_hash=$2, token_hint=$3, name=$4
+		FROM desktop_devices d WHERE d.id=$1 AND a.id=d.print_agent_id RETURNING a.id, a.branch_id`,
+		deviceID, sha256hex(printToken), printToken[len(printToken)-4:], truncate(name, 60)).Scan(&agentID, &branchID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `INSERT INTO print_agents (restaurant_id, branch_id, name, token_hash, token_hint, created_by)
+			SELECT $1, b.id, $2, $3, $4, $5 FROM branches b
+			WHERE b.restaurant_id=$1 AND ($6::text[] IS NULL OR b.id::text = ANY($6::text[]))
+			ORDER BY b.created_at LIMIT 1 RETURNING id, branch_id`,
+			restaurantID, truncate(name, 60), sha256hex(printToken), printToken[len(printToken)-4:], userID, branchIDs).Scan(&agentID, &branchID)
+		if err != nil {
+			return "", err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE desktop_devices SET print_agent_id=$2 WHERE id=$1`, deviceID, agentID); err != nil {
+			return "", err
+		}
+	} else if err != nil {
+		return "", err
+	}
+	if err := adoptPrinters(ctx, tx, restaurantID, branchID, agentID); err != nil {
+		return "", err
+	}
+	return printToken, nil
+}
+
+// adoptPrinters gives a branch's printers that have no computer (added before any, or whose computer was
+// removed) to this one, so they print without anyone choosing a print agent.
+func adoptPrinters(ctx context.Context, q dbtx, restaurantID, branchID, agentID string) error {
+	_, err := q.Exec(ctx, `UPDATE printers SET agent_id=$3 WHERE restaurant_id=$1 AND branch_id=$2 AND agent_id IS NULL`, restaurantID, branchID, agentID)
+	return err
+}
+
+// desktopHealPrinting: POST /desktop/print-agent, from a registered computer whose print key was refused
+// (its printing removed online). It gets a new key with its own token, without anyone signing in again.
+func (s *Server) desktopHealPrinting(w http.ResponseWriter, r *http.Request, d desktopCtx) error {
+	ctx := r.Context()
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('desktop:' || $1))`, d.RestaurantID); err != nil {
+		return err
+	}
+	var name string
+	if err := tx.QueryRow(ctx, `SELECT name FROM desktop_devices WHERE id=$1`, d.ID).Scan(&name); err != nil {
+		return err
+	}
+	printToken, err := desktopPrintAgent(ctx, tx, d.ID, d.RestaurantID, name, nil, nil)
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return ok(w, map[string]any{"printToken": printToken})
+}

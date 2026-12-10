@@ -37,33 +37,10 @@ export default function PrintersPage() {
     <div>
       <PageHeader title="Printers" description="Print kitchen tickets and bills straight to your receipt printers, and open the cash drawer, without the print dialog." />
       <div className="space-y-6">
-        <Card flush title="Print agent" description="The computer that sends print jobs to your printers. Restrodine for Windows does this by itself once a manager signs in on it; on other computers, run the small print agent program."
-          actions={<Button onClick={() => setAgentDialog(true)}><IconPlus />Add print agent</Button>}>
-          <div className="overflow-x-auto">
-            <table className="data-table in-card">
-              <thead><tr><th>Computer</th>{many && <th>Branch</th>}<th>Status</th><th>Version</th><th>Token</th><th className="w-10" /></tr></thead>
-              <tbody>
-                {loading && !data ? <SkeletonRows cols={5} rows={1} /> : data?.agents.length === 0 ? (
-                  <tr><td colSpan={6} className="py-8 text-center text-muted">No print agent yet. Add one, then run it on the billing computer.</td></tr>
-                ) : data?.agents.map((a) => (
-                  <tr key={a.id}>
-                    <td><span className="font-medium text-heading">{a.name}</span>{a.desktop && <span className="block text-[12px] text-muted">Restrodine for Windows</span>}</td>
-                    {many && <td className="text-muted">{branch(a.branchId)}</td>}
-                    <td>{a.online ? <Badge tone="ok">Connected</Badge> : <Badge tone={a.lastSeenAt ? "warn" : "neutral"}>{a.lastSeenAt ? `Last seen ${dateTime(a.lastSeenAt)}` : "Never connected"}</Badge>}</td>
-                    <td className="text-muted">{a.version ?? "–"}</td>
-                    <td className="font-mono text-[12px] text-muted">rdp_…{a.tokenHint}</td>
-                    <td className="r"><Menu items={[{ label: "Remove", danger: true, onSelect: () => void run(() => api(`/print-agents/${a.id}`, { method: "DELETE" }), `${a.name} removed`) }]} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-
         <FoundCard data={data} branch={many ? branch : null} onAdd={(f, a) => setEditing({ id: "", branchId: a.branchId, agentId: a.id, name: f.name.slice(0, 60), role: "receipt", address: f.address, width: 48, stationId: null, autoKot: true, autoBill: false, openDrawer: true, copies: 1 })} onReload={reload} />
 
         <Card flush title="Printers" description="Receipt printers for bills and the cash drawer, kitchen printers for tickets. Find a printer's IP address by holding its feed button while switching it on: it prints its settings."
-          actions={<Button disabled={!data?.agents.length} title={!data?.agents.length ? "Add a print agent first" : undefined} onClick={() => setEditing("new")}><IconPlus />Add printer</Button>}>
+          actions={<Button disabled={!data} onClick={() => setEditing("new")}><IconPlus />Add printer</Button>}>
           <div className="overflow-x-auto">
             <table className="data-table in-card">
               <thead><tr><th>Printer</th><th>For</th><th>Address</th><th>Paper</th><th>Prints</th><th className="w-10" /></tr></thead>
@@ -72,7 +49,7 @@ export default function PrintersPage() {
                   <tr><td colSpan={6} className="py-8 text-center text-muted">No printers yet.</td></tr>
                 ) : data?.printers.map((p) => (
                   <tr key={p.id}>
-                    <td><span className="font-medium text-heading">{p.name}</span><span className="block text-[12px] text-muted">{[many ? branch(p.branchId) : null, agentName(p.agentId) ? `via ${agentName(p.agentId)}` : "No agent"].filter(Boolean).join(" · ")}</span></td>
+                    <td><span className="font-medium text-heading">{p.name}</span><span className="block text-[12px] text-muted">{[many ? branch(p.branchId) : null, agentName(p.agentId) ? `via ${agentName(p.agentId)}` : "Prints once Restrodine for Windows or the Android app is open at this branch"].filter(Boolean).join(" · ")}</span></td>
                     <td className="text-muted">{p.role === "receipt" ? "Bills" : `Kitchen${p.stationId ? ` · ${data.stations.find((s) => s.id === p.stationId)?.name ?? ""}` : ""}`}</td>
                     <td className="font-mono text-[13px] text-muted">{p.address}</td>
                     <td className="text-muted">{p.width === 32 ? "58 mm" : "80 mm"}</td>
@@ -109,6 +86,29 @@ export default function PrintersPage() {
             </table>
           </div>
         </Card>
+        <Card flush title="Computers that print" description="Restrodine for Windows and the Android app print by themselves and show up here once the owner or a manager signs in on them. Only to print from a Mac or Linux computer, add the small print agent program."
+          actions={<Button onClick={() => setAgentDialog(true)}>Print from a Mac or Linux computer</Button>}>
+          <div className="overflow-x-auto">
+            <table className="data-table in-card">
+              <thead><tr><th>Computer</th>{many && <th>Branch</th>}<th>Status</th><th>Version</th><th>Token</th><th className="w-10" /></tr></thead>
+              <tbody>
+                {loading && !data ? <SkeletonRows cols={5} rows={1} /> : data?.agents.length === 0 ? (
+                  <tr><td colSpan={6} className="py-8 text-center text-muted">None yet. Open Restrodine for Windows or the Android app and sign in as the owner or a manager.</td></tr>
+                ) : data?.agents.map((a) => (
+                  <tr key={a.id}>
+                    <td><span className="font-medium text-heading">{a.name}</span>{a.desktop && <span className="block text-[12px] text-muted">Restrodine for Windows</span>}</td>
+                    {many && <td className="text-muted">{branch(a.branchId)}</td>}
+                    <td>{a.online ? <Badge tone="ok">Connected</Badge> : <Badge tone={a.lastSeenAt ? "warn" : "neutral"}>{a.lastSeenAt ? `Last seen ${dateTime(a.lastSeenAt)}` : "Never connected"}</Badge>}</td>
+                    <td className="text-muted">{a.version ?? "–"}</td>
+                    <td className="font-mono text-[12px] text-muted">rdp_…{a.tokenHint}</td>
+                    <td className="r"><Menu items={[{ label: "Remove", danger: true, onSelect: () => void run(() => api(`/print-agents/${a.id}`, { method: "DELETE" }), `${a.name} removed`) }]} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+
       </div>
       {agentDialog && data && <AgentDialog data={data} onClose={() => { setAgentDialog(false); void reload(); }} />}
       {editing && data && <PrinterDialog printer={editing === "new" ? null : editing} data={data} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast("Printer saved"); void reload(); }} />}
@@ -173,7 +173,7 @@ function AgentDialog({ data, onClose }: { data: Data; onClose: () => void }) {
 function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer | null; data: Data; onClose: () => void; onSaved: () => void }) {
   const isNew = !printer?.id;
   const [f, setF] = useState<Omit<Printer, "id">>(printer ?? {
-    branchId: data.branches[0]?.id ?? "", agentId: data.agents[0]?.id ?? null, name: "", role: "receipt", address: "", width: 48,
+    branchId: data.branches[0]?.id ?? "", agentId: data.agents.find((a) => a.branchId === data.branches[0]?.id)?.id ?? null, name: "", role: "receipt", address: "", width: 48,
     stationId: null, autoKot: true, autoBill: false, openDrawer: true, copies: 1,
   });
   const [busy, setBusy] = useState(false);
@@ -240,12 +240,13 @@ function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer |
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           {data.branches.length > 1 && <Field id="pr-branch" label="Branch"><Select id="pr-branch" value={f.branchId} onChange={(e) => set({ branchId: e.target.value, agentId: data.agents.find((a) => a.branchId === e.target.value)?.id ?? null })}>{data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>}
-          <Field id="pr-agent" label="Print agent" error={err.field("agentId")}>
-            <Select id="pr-agent" value={f.agentId ?? ""} onChange={(e) => set({ agentId: e.target.value || null })}>
-              {agents.length === 0 && <option value="">No agent at this branch</option>}
-              {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </Select>
-          </Field>
+          {agents.length > 1 && (
+            <Field id="pr-agent" label="Printed by" hint="The computer or phone this printer is connected to." error={err.field("agentId")}>
+              <Select id="pr-agent" value={f.agentId ?? ""} onChange={(e) => set({ agentId: e.target.value || null })}>
+                {agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </Select>
+            </Field>
+          )}
           <Field id="pr-width" label="Paper"><Select id="pr-width" value={f.width} onChange={(e) => set({ width: Number(e.target.value) as Printer["width"] })}><option value={48}>80 mm</option><option value={42}>80 mm, larger font</option><option value={32}>58 mm</option></Select></Field>
           <Field id="pr-copies" label="Copies"><Select id="pr-copies" value={f.copies} onChange={(e) => set({ copies: Number(e.target.value) })}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</Select></Field>
           {f.role === "kitchen" && data.stations.length > 0 && (
@@ -287,7 +288,7 @@ function FoundCard({ data, branch, onAdd, onReload }: { data: Data | null | unde
   const added = new Set(data.printers.map((p) => `${p.agentId}|${p.address}`));
   const rows = data.agents.flatMap((a) => (a.found ?? []).filter((f) => !added.has(`${a.id}|${f.address}`)).map((f) => ({ f, a })));
   const anyDesktop = data.agents.some((a) => a.desktop);
-  if (!anyDesktop) return null;
+  if (!anyDesktop && !desktop) return null;
   async function search() {
     setSearching(true);
     await window.restrodineDesktop?.scanPrinters();
@@ -302,7 +303,7 @@ function FoundCard({ data, branch, onAdd, onReload }: { data: Data | null | unde
           <thead><tr><th>Printer</th><th>Connected by</th><th>Address</th><th>Found by</th><th className="w-24" /></tr></thead>
           <tbody>
             {rows.length === 0 ? (
-              <tr><td colSpan={5} className="py-8 text-center text-muted">{data.agents.some((a) => a.foundAt) ? "Every printer found is already added. Plug in or switch on a printer, then search again." : "Searching for printers…"}</td></tr>
+              <tr><td colSpan={5} className="py-8 text-center text-muted">{!anyDesktop ? "Setting up printing on this computer. Sign in as the owner or a manager if you haven't." : data.agents.some((a) => a.foundAt) ? "Every printer found is already added. Plug in or switch on a printer, then search again." : "Searching for printers…"}</td></tr>
             ) : rows.map(({ f, a }) => (
               <tr key={a.id + f.address}>
                 <td className="font-medium text-heading">{f.name}</td>

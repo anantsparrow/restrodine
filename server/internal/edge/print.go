@@ -56,15 +56,35 @@ func (e *Engine) RunPrinting(ctx context.Context, base string) {
 	client := &http.Client{Timeout: 45 * time.Second}
 	wait := time.Second
 	lastScan := time.Time{}
+	lastHeal := time.Time{}
 	for ctx.Err() == nil {
 		d := e.dev()
-		if d == nil || d.PrintToken == "" {
-			sleep(ctx, 5*time.Second)
-			continue
-		}
+		// Searching works without anything set up: the list is kept here and sent once printing is set up.
 		if time.Since(lastScan) > 30*time.Minute || e.takeScanRequest() {
 			lastScan = time.Now()
-			go e.ScanPrinters(ctx, base, d.PrintToken)
+			token := ""
+			if d != nil {
+				token = d.PrintToken
+			}
+			go e.ScanPrinters(ctx, base, token)
+		}
+		if d == nil {
+			sleep(ctx, 3*time.Second)
+			continue
+		}
+		if d.PrintToken == "" {
+			// Printing was removed online (or never set up): the computer gets a new key with its own token.
+			if time.Since(lastHeal) > time.Minute {
+				lastHeal = time.Now()
+				if err := e.healPrinting(ctx); err != nil {
+					log.Printf("printing: set up again: %v", err)
+					e.setPrintError(err.Error())
+				} else {
+					lastScan = time.Time{}
+				}
+			}
+			sleep(ctx, 3*time.Second)
+			continue
 		}
 		jobs, err := e.fetchJobs(ctx, client, base, d.PrintToken)
 		if err != nil {
@@ -113,7 +133,15 @@ func (e *Engine) fetchJobs(ctx context.Context, c *http.Client, base, token stri
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 32<<20))
 	if res.StatusCode == 401 {
-		// Not in the local copy yet (just registered) or removed online: wait for the next sync.
+		var ce struct{ Error struct{ Code string } }
+		_ = json.Unmarshal(raw, &ce)
+		if ce.Error.Code == "unknown_agent" {
+			// This computer's print agent was deleted online. Forget its key so the app sets the computer up
+			// again with the signed-in manager, which makes a new one.
+			e.dropPrintToken(ctx, token)
+			return nil, errors.New("printing was removed online: sign in again as the owner or a manager to set it up")
+		}
+		// Not in the local copy yet (just registered): wait for the next sync.
 		sleep(ctx, 20*time.Second)
 		return nil, errors.New("printing is waiting for this computer's setup to sync")
 	}
@@ -127,6 +155,60 @@ func (e *Engine) fetchJobs(ctx context.Context, c *http.Client, base, token stri
 	return out.Jobs, nil
 }
 
+// dropPrintToken forgets a print agent key the cloud refused, unless the computer has since got a new one.
+func (e *Engine) dropPrintToken(ctx context.Context, token string) {
+	e.mu.Lock()
+	if e.device == nil || e.device.PrintToken != token {
+		e.mu.Unlock()
+		return
+	}
+	e.device.PrintToken = ""
+	d := *e.device
+	e.mu.Unlock()
+	if err := e.putState(ctx, nil, "device", d); err != nil {
+		log.Printf("printing: forget removed agent: %v", err)
+	}
+}
+
+type agentError struct {
+	Status int
+	Code   string
+}
+
+func (a *agentError) Error() string { return fmt.Sprintf("status %d %s", a.Status, a.Code) }
+
+// healPrinting asks the cloud for a new print key with the computer's own token, so a computer whose printing
+// was removed online prints again without anyone signing in.
+func (e *Engine) healPrinting(ctx context.Context) error {
+	e.mu.Lock()
+	if e.device == nil {
+		e.mu.Unlock()
+		return nil
+	}
+	tok := e.device.Token
+	e.mu.Unlock()
+	var out struct {
+		PrintToken string `json:"printToken"`
+	}
+	if err := e.call(ctx, "POST", "/desktop/print-agent", tok, map[string]any{}, &out); err != nil {
+		e.setError(err)
+		return err
+	}
+	if out.PrintToken == "" {
+		return errors.New("no print key in the answer")
+	}
+	e.mu.Lock()
+	if e.device == nil || e.device.Token != tok {
+		e.mu.Unlock()
+		return nil
+	}
+	e.device.PrintToken = out.PrintToken
+	d := *e.device
+	e.mu.Unlock()
+	log.Printf("printing: set up again")
+	return e.putState(ctx, nil, "device", d)
+}
+
 func postJSON(ctx context.Context, c *http.Client, url, token string, body any, out any) error {
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(b))
@@ -138,7 +220,9 @@ func postJSON(ctx context.Context, c *http.Client, url, token string, body any, 
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return fmt.Errorf("status %d", res.StatusCode)
+		var eb struct{ Error struct{ Code string } }
+		_ = json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&eb)
+		return &agentError{Status: res.StatusCode, Code: eb.Error.Code}
 	}
 	if out != nil {
 		return json.NewDecoder(res.Body).Decode(out)
@@ -225,11 +309,18 @@ func (e *Engine) ScanPrinters(ctx context.Context, base, token string) []FoundPr
 	if found == nil {
 		found = []FoundPrinter{}
 	}
+	log.Printf("printers: found %d", len(found))
+	if token == "" {
+		return found
+	}
 	c := &http.Client{Timeout: 20 * time.Second}
 	if err := postJSON(ctx, c, base+"/agent/printers", token, map[string]any{"found": found}, nil); err != nil {
 		log.Printf("printers: report: %v", err)
+		var ae *agentError
+		if errors.As(err, &ae) && ae.Code == "unknown_agent" {
+			e.dropPrintToken(ctx, token)
+		}
 	}
-	log.Printf("printers: found %d", len(found))
 	return found
 }
 

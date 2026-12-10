@@ -659,6 +659,17 @@ func (s *Server) createPrintAgent(w http.ResponseWriter, r *http.Request) error 
 
 func (s *Server) deletePrintAgent(w http.ResponseWriter, r *http.Request) error {
 	t := tenantOf(r)
+	// A Windows computer's own print agent goes with the computer: deleting it alone leaves the app printing
+	// with a key the cloud no longer knows, and its found printers never arrive.
+	var desktop string
+	err := s.DB.QueryRow(r.Context(), `SELECT name FROM desktop_devices WHERE print_agent_id::text=$1 AND restaurant_id=$2 AND revoked_at IS NULL`,
+		r.PathValue("id"), t.RestaurantID).Scan(&desktop)
+	if err == nil {
+		return Err(409, "desktop_agent", "This is the Restrodine app on "+desktop+": it prints by itself. Remove the computer instead if it's no longer used.")
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	tag, err := s.DB.Exec(r.Context(), `DELETE FROM print_agents WHERE id::text=$1 AND restaurant_id=$2`, r.PathValue("id"), t.RestaurantID)
 	if err != nil {
 		return err
