@@ -29,6 +29,7 @@ environment:
     secure: hUrCLsVV0Tc2S08AiRoqOPlakgQqinOywU8uj7vct06ccvfCBrAct2x+xI5pn8bzVmjKLykZfq0Ky9h7hgYtTA==
 
 install:
+  - sh: 'echo "signing values present (lengths): keystore=${#ANDROID_KEYSTORE_B64} password=${#ANDROID_KEYSTORE_PASSWORD} alias=${#ANDROID_KEY_ALIAS} keypass=${#ANDROID_KEY_PASSWORD}"'
   - sh: |
       set -e
       export RD_ANDROID_VERSION_CODE=$APPVEYOR_BUILD_NUMBER
