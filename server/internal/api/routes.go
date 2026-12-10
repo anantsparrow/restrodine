@@ -30,6 +30,7 @@ func (s *Server) Routes() http.Handler {
 	h("GET /public/config", s.publicConfig)
 	h("GET /public/plans", s.handlePublicPlans)
 	h("GET /public/desktop-app", s.desktopApp)
+	h("GET /public/android-app", s.androidApp)
 	h("POST /auth/signup", s.signup)
 	h("POST /auth/login", s.login)
 	h("POST /auth/login/2fa", s.loginSecondStep)

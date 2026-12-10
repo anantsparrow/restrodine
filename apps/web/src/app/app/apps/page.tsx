@@ -16,6 +16,9 @@ export default function AppsPage() {
   // Only the Windows app compares itself with the Windows download.
   const windows = desktop && desktop.platform !== "android" ? desktop : null;
   const update = windows && rel && newerVersion(rel.version, windows.version);
+  const { data: apk, error: apkError } = useApi<Release>("/public/android-app");
+  const phone = desktop && desktop.platform === "android" ? desktop : null;
+  const apkUpdate = phone && apk && newerVersion(apk.version, phone.version);
 
   return (
     <div>
@@ -54,6 +57,43 @@ export default function AppsPage() {
           {rel && !desktop && (
             <div className="border-t border-line px-5 py-3">
               <Banner tone="neutral">Windows may say &quot;Windows protected your PC&quot; the first time. Choose More info, then Run anyway.</Banner>
+            </div>
+          )}
+        </Card>
+
+        <Card flush title="Restrodine for Android" description="For a phone or tablet at the counter. The same billing as the Windows app, printing to Bluetooth and USB receipt printers, and it keeps working when the internet drops.">
+          <div className="flex flex-col gap-6 px-5 py-5 md:flex-row md:items-start md:justify-between">
+            <ul className="max-w-[560px] space-y-2 text-sm text-ink">
+              <li><span className="font-medium text-heading">Works offline.</span> Bills, kitchen tickets and the cash register keep going, and everything goes online when the internet is back.</li>
+              <li><span className="font-medium text-heading">Prints by itself.</span> Pair a Bluetooth receipt printer with the phone, or plug one in by USB.</li>
+              <li><span className="font-medium text-heading">Set up once.</span> The owner or a manager signs in while online. Staff then switch on the till with their PIN.</li>
+              <li className="text-muted">Android 8 or newer, 64-bit phones and tablets. Installed from this page, not the Play Store.</li>
+            </ul>
+            <div className="flex shrink-0 flex-col items-start gap-2 md:items-end">
+              {apk ? (
+                <>
+                  <a href={apk.url} className={`${linkBtn} bg-brand text-brand-ink shadow-control hover:bg-brand-hover`}><IconDownload />Download for Android</a>
+                  <p className="text-[13px] text-muted">Version {apk.version} · {Math.round(apk.size / 1e6)} MB · {date(apk.publishedAt)}</p>
+                </>
+              ) : apkError ? (
+                <p className="max-w-[260px] text-[13px] text-muted">{apkError.message}</p>
+              ) : (
+                <span className={`${linkBtn} bg-subtle text-muted`}>Checking the latest version…</span>
+              )}
+            </div>
+          </div>
+          {phone && (
+            <div className="border-t border-line px-5 py-3 text-sm">
+              {apkUpdate ? (
+                <span className="flex flex-wrap items-center gap-2"><Badge tone="warn">Update</Badge>This phone has version {phone.version}. Download version {apk!.version} above and install it; nothing on this phone is lost.</span>
+              ) : (
+                <span className="flex items-center gap-2 text-muted"><Badge tone="ok">Up to date</Badge>This phone is running version {phone.version}.</span>
+              )}
+            </div>
+          )}
+          {apk && !phone && (
+            <div className="border-t border-line px-5 py-3">
+              <Banner tone="neutral">Open this page on the phone and tap Download. Android asks once to allow installing apps from your browser: allow it, then tap Install.</Banner>
             </div>
           )}
         </Card>

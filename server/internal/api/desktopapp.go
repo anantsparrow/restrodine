@@ -19,28 +19,39 @@ type DesktopRelease struct {
 	Notes       string `json:"notes,omitempty"`
 }
 
-var desktopRelease struct {
+type releaseCache struct {
 	sync.Mutex
 	rel *DesktopRelease
 	at  time.Time
 }
 
+var desktopRelease, androidRelease releaseCache
+
 // GET /public/desktop-app: the newest Windows app, read from the release manifest and kept for 5 minutes.
 func (s *Server) desktopApp(w http.ResponseWriter, r *http.Request) error {
-	desktopRelease.Lock()
-	defer desktopRelease.Unlock()
-	if desktopRelease.rel == nil || time.Since(desktopRelease.at) > 5*time.Minute {
-		rel, err := fetchDesktopRelease(r, s.Cfg.DesktopManifest)
+	return serveRelease(w, r, &desktopRelease, s.Cfg.DesktopManifest, "The Windows app download can't be reached right now. Try again in a minute.")
+}
+
+// GET /public/android-app: the newest Android app (APK), the same way.
+func (s *Server) androidApp(w http.ResponseWriter, r *http.Request) error {
+	return serveRelease(w, r, &androidRelease, s.Cfg.AndroidManifest, "The Android app download can't be reached right now. Try again in a minute.")
+}
+
+func serveRelease(w http.ResponseWriter, r *http.Request, c *releaseCache, url, down string) error {
+	c.Lock()
+	defer c.Unlock()
+	if c.rel == nil || time.Since(c.at) > 5*time.Minute {
+		rel, err := fetchDesktopRelease(r, url)
 		if err != nil {
-			if desktopRelease.rel == nil {
-				return Err(http.StatusServiceUnavailable, "unavailable", "The Windows app download can't be reached right now. Try again in a minute.")
+			if c.rel == nil {
+				return Err(http.StatusServiceUnavailable, "unavailable", down)
 			}
 		} else {
-			desktopRelease.rel, desktopRelease.at = rel, time.Now()
+			c.rel, c.at = rel, time.Now()
 		}
 	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	writeJSON(w, http.StatusOK, desktopRelease.rel)
+	writeJSON(w, http.StatusOK, c.rel)
 	return nil
 }
 
