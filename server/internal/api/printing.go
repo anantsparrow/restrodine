@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -106,7 +108,7 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 	if err != nil {
 		loc = time.UTC
 	}
-	m := func(v int64) string { return printMoney(v, cur) }
+	m := func(v int64) string { return billNumber(v, cur) } // 1,124.00, as on the browser print and the PDF
 
 	e := newESCPOS(width)
 	if name, _ := doc["logo"].(string); name != "" {
@@ -118,7 +120,7 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		e.wrapped(a, width)
 	}
 	if p := str(re["phone"]); p != "" {
-		e.line("Phone " + p)
+		e.line("Tel " + p)
 	}
 	gst := doc["gst"].(map[string]any)
 	india := str(re["country"]) == "IN"
@@ -126,7 +128,7 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		e.wrapped(l, width)
 	}
 	if t := str(re["taxId"]); t != "" {
-		label := "Tax ID "
+		label := "Tax no. "
 		if india {
 			label = "GSTIN "
 		}
@@ -147,40 +149,63 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		e.wrapped("Composition taxable person, not eligible to collect tax on supplies", width)
 	}
 	e.align(0).rule('-')
-	if bill.BillNo != nil {
-		e.pair("Bill "+*bill.BillNo, "")
-	}
-	if c := str(gst["customerGstin"]); c != "" {
-		e.wrapped("Billed to: "+str(gst["customerCompany"]), width)
-		e.line("Buyer GSTIN " + c)
-		e.line("Place of supply: " + str(gst["state"]) + " (" + str(gst["stateCode"]) + ")")
-	}
+	// The same lines, in the same order, as the browser print and the PDF.
 	when := o["createdAt"].(time.Time)
 	if bill.BilledAt != nil {
 		when = *bill.BilledAt
 	}
-	e.pair("Order #"+strconv.Itoa(o["number"].(int)), when.In(loc).Format("02 Jan 2006 15:04"))
+	billNo := ""
+	if bill.BillNo != nil {
+		billNo = *bill.BillNo
+	}
+	e.pair("Bill "+billNo, when.In(loc).Format("02/01/06, 15:04"))
+	where := "Takeaway"
 	switch {
 	case str(o["table"]) != "":
-		e.line("Table " + str(o["table"]))
+		where = "Table " + str(o["table"])
 	case o["type"] == "delivery":
-		e.line("Delivery")
-	default:
-		e.line("Takeaway")
+		where = "Delivery"
+	}
+	e.pair(where, "Order #"+strconv.Itoa(o["number"].(int)))
+	if c := str(o["cashier"]); c != "" {
+		e.wrapped("Served by "+c, width)
 	}
 	if c := str(o["customerName"]); c != "" {
-		e.wrapped("Guest: "+c, width)
+		label := "Guest"
+		if str(o["deliveryAddress"]) != "" {
+			label = "Deliver to"
+		}
+		t := label + " " + c
+		if ph := str(o["customerPhone"]); ph != "" {
+			t += " - " + guestPhone(ph)
+		}
+		e.wrapped(t, width)
 	}
 	if a := str(o["deliveryAddress"]); a != "" {
-		e.wrapped("To: "+a, width)
 		if l := str(o["deliveryLandmark"]); l != "" {
-			e.wrapped(l, width)
+			a += ", " + l
 		}
+		e.wrapped(a, width)
 	}
-	if c := str(o["cashier"]); c != "" {
-		e.line("Cashier: " + c)
+	if d := str(o["driver"]); d != "" {
+		e.wrapped("Driver "+d, width)
+	}
+	if c := str(gst["customerGstin"]); c != "" {
+		e.wrapped("Billed to "+str(gst["customerCompany"]), width)
+		e.line("GSTIN " + c)
+		e.wrapped("Place of supply "+str(gst["state"])+" ("+str(gst["stateCode"])+")", width)
 	}
 	e.rule('-')
+	// Item, Qty, Amount: the amount column is as wide as the longest amount, with a space before it.
+	amtW, qtyW := len("Amount")+1, 4
+	for _, it := range items {
+		if !it.Voided {
+			amtW = max(amtW, len(asciiOnly(m(it.Total)))+1)
+			qtyW = max(qtyW, len(strconv.Itoa(it.Quantity))+1)
+		}
+	}
+	nameW := width - amtW - qtyW
+	e.bold(true).line(padRight("Item", nameW) + padLeft("Qty", qtyW) + padLeft("Amount", amtW)).bold(false)
 	for _, it := range items {
 		if it.Voided {
 			continue
@@ -189,18 +214,31 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		if it.Variant != nil {
 			name += " (" + *it.Variant + ")"
 		}
-		e.pair(strconv.Itoa(it.Quantity)+" x "+name, m(it.Total))
+		lines := wrapText(asciiOnly(name), nameW-1)
+		for i, l := range lines {
+			if i == 0 {
+				e.line(padRight(l, nameW) + padLeft(strconv.Itoa(it.Quantity), qtyW) + padLeft(asciiOnly(m(it.Total)), amtW))
+			} else {
+				e.line(l)
+			}
+		}
+		mods := []string{}
 		for _, raw := range it.Modifiers {
 			var mod struct{ Name string }
 			if json.Unmarshal(raw, &mod) == nil && mod.Name != "" {
-				e.wrapped("    + "+mod.Name, width)
+				mods = append(mods, mod.Name)
+			}
+		}
+		if len(mods) > 0 {
+			for _, l := range wrapText(asciiOnly("+ "+strings.Join(mods, ", ")), nameW-2) {
+				e.line("  " + l)
 			}
 		}
 	}
-	e.rule('-')
 	if sac := str(gst["sac"]); sac != "" {
 		e.line("SAC " + sac + " (restaurant service)")
 	}
+	e.rule('-')
 	e.pair("Subtotal", m(bill.Subtotal))
 	if bill.DiscountAmount > 0 {
 		label := "Discount"
@@ -224,35 +262,50 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		e.pair("Packaging", m(bill.Packaging))
 	}
 	for _, t := range bill.Taxes {
-		label := t.Name + " " + strconv.FormatFloat(float64(t.RateBp)/100, 'f', -1, 64) + "%"
+		label := t.Name + " " + billPct(t.RateBp)
 		if bill.TaxInclusive {
-			label += " (incl.)"
+			label += " incl."
+		}
+		// "on 1,124.00" only when it fits on the line: wrapped, the base and the tax would read as two amounts.
+		if base, _ := doc["taxBase"].(bool); base && len(asciiOnly(label+" on "+m(t.Base)))+len(asciiOnly(m(t.Amount)))+1 <= width {
+			label += " on " + m(t.Base)
 		}
 		e.pair(label, m(t.Amount))
 	}
 	if bill.Rounding != 0 {
-		e.pair("Rounding", m(bill.Rounding))
+		e.pair("Round off", m(bill.Rounding))
 	}
 	e.rule('=').bold(true).size(1, 2).pair("TOTAL "+cur, m(bill.Total)).size(1, 1).bold(false)
+	if slices.ContainsFunc(bill.Payments, func(p paymentOut) bool { return !p.Voided }) {
+		e.rule('-')
+	}
 	for _, p := range bill.Payments {
 		if p.Voided {
 			continue
 		}
-		label := "Paid " + strings.ToUpper(p.Method[:1]) + p.Method[1:]
+		method := billMethods[p.Method]
+		if method == "" {
+			method = p.Method
+		}
+		label := "Paid " + method
 		if p.Kind == "refund" {
-			label = "Refund " + p.Method
+			label = "Refund " + method
 		}
 		e.pair(label, m(p.Amount))
 	}
-	if bill.Balance > 0 && bill.Paid > 0 {
+	for _, p := range bill.Payments {
+		if !p.Voided && p.Method == "cash" && p.Tendered != nil && *p.Tendered > p.Amount {
+			e.pair("Cash given", m(*p.Tendered))
+			e.pair("Change", m(*p.Tendered-p.Amount))
+		}
+	}
+	if bill.Balance > 0 && slices.ContainsFunc(bill.Payments, func(p paymentOut) bool { return !p.Voided }) {
 		e.bold(true).pair("Balance due", m(bill.Balance)).bold(false)
 	}
 	e.rule('-').align(1)
 	if u, _ := doc["payUrl"].(string); u != "" {
-		if bill.Balance > 0 {
-			e.bold(true).line("Scan to pay and rate us").bold(false)
-		} else {
-			e.bold(true).line("Scan to rate your visit").bold(false)
+		if l, _ := doc["qrLabel"].(string); l != "" {
+			e.bold(true).line(l).bold(false)
 		}
 		e.qr(u).feed(1)
 	}
@@ -386,7 +439,20 @@ func (s *Server) checkPrinter(ctx context.Context, t *Tenant, p *printerIn) erro
 		return invalid("role", "Choose what this printer is for.")
 	}
 	p.Address = strings.TrimSpace(p.Address)
-	if name, ok := strings.CutPrefix(p.Address, "windows:"); ok {
+	if addr, kind, ok := deviceAddress(p.Address); ok {
+		// A Bluetooth printer, or one on the phone's USB port: only the Android device it's paired with or
+		// plugged into reaches it.
+		if addr == "" {
+			if kind == "bluetooth" {
+				return invalid("address", "Choose a Bluetooth printer paired with the phone or tablet.")
+			}
+			return invalid("address", "Choose a printer plugged into the phone or tablet.")
+		}
+		if p.AgentID == nil || *p.AgentID == "" {
+			return invalid("address", "Choose the phone or tablet this printer is connected to, under \"Print agent\".")
+		}
+		p.Address = addr
+	} else if name, ok := strings.CutPrefix(p.Address, "windows:"); ok {
 		// A printer installed in Windows (USB, or shared): only the Restrodine for Windows computer reaches it.
 		name = strings.TrimSpace(name)
 		if name == "" || len(name) > 200 || strings.ContainsAny(name, "\x00\r\n") {
@@ -400,6 +466,32 @@ func (s *Server) checkPrinter(ctx context.Context, t *Tenant, p *printerIn) erro
 		return err
 	}
 	return s.checkPrinterRest(ctx, t, p)
+}
+
+var (
+	btMAC  = regexp.MustCompile(`^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$`)
+	usbIDs = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{4}$`)
+)
+
+// deviceAddress recognises printers an Android device reaches itself: "bt:<MAC>" (Bluetooth, paired with
+// the device) and "usb:<vendor>:<product>" (on its USB port, through an OTG cable). It returns the
+// address in its one spelling ("" when the rest is malformed), its kind, and whether it is one at all.
+func deviceAddress(a string) (string, string, bool) {
+	if mac, ok := strings.CutPrefix(a, "bt:"); ok {
+		mac = strings.ToUpper(strings.TrimSpace(mac))
+		if !btMAC.MatchString(mac) {
+			return "", "bluetooth", true
+		}
+		return "bt:" + mac, "bluetooth", true
+	}
+	if ids, ok := strings.CutPrefix(a, "usb:"); ok {
+		ids = strings.ToLower(strings.TrimSpace(ids))
+		if !usbIDs.MatchString(ids) {
+			return "", "usb", true
+		}
+		return "usb:" + ids, "usb", true
+	}
+	return "", "", false
 }
 
 func checkNetworkAddress(p *printerIn) error {

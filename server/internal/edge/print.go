@@ -5,7 +5,10 @@ package edge
 // standalone agent uses, and sends them as ESC/POS to:
 //   - printers installed in Windows (USB thermal printers, shared printers): address "windows:<name>",
 //     written RAW through the Windows print spooler;
-//   - network printers: address "host:port", over TCP (port 9100).
+//   - network printers: address "host:port", over TCP (port 9100);
+//   - in the Android app: Bluetooth printers ("bt:<MAC>") and printers on the phone's USB port
+//     ("usb:<vendor>:<product>"), through the app's own print service (RD_NATIVE_PRINT), which talks to
+//     Android's Bluetooth and USB.
 // It also looks for printers (Windows' list, and anything answering on port 9100 on the local network)
 // and reports them, so the Printers page can offer them and the first one is set up automatically.
 
@@ -20,6 +23,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -153,6 +157,9 @@ func printOne(j printJob) error {
 	if name, ok := strings.CutPrefix(j.Address, "windows:"); ok {
 		return rawPrint(name, all)
 	}
+	if strings.HasPrefix(j.Address, "bt:") || strings.HasPrefix(j.Address, "usb:") {
+		return nativePrint(j.Address, all)
+	}
 	conn, err := net.DialTimeout("tcp", j.Address, 5*time.Second)
 	if err != nil {
 		return fmt.Errorf("printer at %s didn't answer: check it's on and connected to the same network", j.Address)
@@ -201,6 +208,7 @@ func (e *Engine) ScanPrinters(ctx context.Context, base, token string) []FoundPr
 			found = append(found, FoundPrinter{Address: "windows:" + name, Name: name, Kind: "windows"})
 		}
 	}
+	found = append(found, nativePrinters(ctx)...)
 	for _, addr := range scanNetwork(ctx) {
 		host, _, _ := net.SplitHostPort(addr)
 		found = append(found, FoundPrinter{Address: addr, Name: "Network printer " + host, Kind: "network"})
@@ -271,4 +279,64 @@ func scanNetwork(ctx context.Context) []string {
 	wg.Wait()
 	sort.Strings(hits)
 	return hits
+}
+
+// The Android app's print service: Bluetooth and USB printers are reached through Android, not from Go.
+// RD_NATIVE_PRINT is its address on the phone (http://127.0.0.1:port), RD_NATIVE_KEY the secret it asks
+// for, so other apps on the phone can't use it.
+var native = struct{ url, key string }{strings.TrimRight(os.Getenv("RD_NATIVE_PRINT"), "/"), os.Getenv("RD_NATIVE_KEY")}
+
+var nativeClient = &http.Client{Timeout: 60 * time.Second}
+
+func nativeRequest(ctx context.Context, method, path string, body any, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, native.url+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Native-Key", native.key)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := nativeClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		var e struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&e)
+		if e.Error == "" {
+			e.Error = res.Status
+		}
+		return errors.New(e.Error)
+	}
+	if out != nil {
+		return json.NewDecoder(res.Body).Decode(out)
+	}
+	return nil
+}
+
+func nativePrint(address string, data []byte) error {
+	if native.url == "" {
+		return errors.New("Bluetooth and USB printers on a phone are printed by the Restrodine Android app")
+	}
+	return nativeRequest(context.Background(), "POST", "/print", map[string]string{"address": address, "data": base64.StdEncoding.EncodeToString(data)}, nil)
+}
+
+// nativePrinters lists the Bluetooth printers paired with the phone and printers on its USB port.
+func nativePrinters(ctx context.Context) []FoundPrinter {
+	if native.url == "" {
+		return nil
+	}
+	var list []FoundPrinter
+	if err := nativeRequest(ctx, "GET", "/printers", nil, &list); err != nil {
+		log.Printf("printers: android: %v", err)
+		return nil
+	}
+	return list
 }

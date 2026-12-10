@@ -504,7 +504,7 @@ func (s *Server) placeOrder(w http.ResponseWriter, r *http.Request) error {
 	}
 	var couponID *string
 	if code := strings.TrimSpace(b.Coupon); code != "" && g.Kiosk == nil {
-		cid, _, err := s.findCoupon(ctx, g.RestaurantID, code, subtotal, true)
+		cid, _, err := s.findCoupon(ctx, s.DB, g.RestaurantID, code, subtotal, true)
 		if err != nil {
 			return err
 		}

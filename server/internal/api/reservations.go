@@ -392,7 +392,7 @@ func (s *Server) putResSettings(w http.ResponseWriter, r *http.Request) error {
 
 // slotsFor lists bookable start times on a day: inside opening hours (a booking may run past closing),
 // after the notice period, with room in the slot's guest cap, and with a free table that seats the party.
-func (s *Server) slotsFor(ctx context.Context, restaurantID, branch, tz string, rs *resSettings, day string, party int) ([]string, error) {
+func (s *Server) slotsFor(ctx context.Context, q dbtx, restaurantID, branch, tz string, rs *resSettings, day string, party int) ([]string, error) {
 	from, to, err := dayRange(tz, day)
 	if err != nil {
 		return nil, err
@@ -406,7 +406,7 @@ func (s *Server) slotsFor(ctx context.Context, restaurantID, branch, tz string, 
 		id    string
 		seats int
 	}
-	rows, err := s.DB.Query(ctx, `SELECT id, seats FROM tables WHERE branch_id=$1 AND is_active AND seats >= $2 ORDER BY seats`, branch, party)
+	rows, err := q.Query(ctx, `SELECT id, seats FROM tables WHERE branch_id=$1 AND is_active AND seats >= $2 ORDER BY seats`, branch, party)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +422,7 @@ func (s *Server) slotsFor(ctx context.Context, restaurantID, branch, tz string, 
 		start, end time.Time
 		size       int
 	}
-	rows, err = s.DB.Query(ctx, `SELECT table_id::text, starts_at, ends_at, party_size FROM reservations WHERE branch_id=$1 AND status IN ('requested','confirmed','seated') AND starts_at < $3 AND ends_at > $2`,
+	rows, err = q.Query(ctx, `SELECT table_id::text, starts_at, ends_at, party_size FROM reservations WHERE branch_id=$1 AND status IN ('requested','confirmed','seated') AND starts_at < $3 AND ends_at > $2`,
 		branch, from.Add(-12*time.Hour), to.Add(12*time.Hour))
 	if err != nil {
 		return nil, err
@@ -540,7 +540,7 @@ func (s *Server) publicBooking(w http.ResponseWriter, r *http.Request) error {
 		if party < p.Settings.MinParty || party > p.Settings.MaxParty {
 			return invalid("party", "Choose the number of guests.")
 		}
-		slots, err := s.slotsFor(ctx, p.RestaurantID, p.Branch, p.Timezone, p.Settings, day, party)
+		slots, err := s.slotsFor(ctx, s.DB, p.RestaurantID, p.Branch, p.Timezone, p.Settings, day, party)
 		if err != nil {
 			return invalid("date", "Choose a date.")
 		}
@@ -578,7 +578,7 @@ func (s *Server) publicBook(w http.ResponseWriter, r *http.Request) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('book:' || $1))`, p.Branch); err != nil {
 		return err
 	}
-	slots, err := s.slotsFor(ctx, p.RestaurantID, p.Branch, p.Timezone, p.Settings, in.Date, in.PartySize)
+	slots, err := s.slotsFor(ctx, tx, p.RestaurantID, p.Branch, p.Timezone, p.Settings, in.Date, in.PartySize)
 	if err != nil {
 		return err
 	}

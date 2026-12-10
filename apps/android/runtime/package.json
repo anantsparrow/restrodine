@@ -1,0 +1,9 @@
+{
+  "name": "restrodine-android-runtime",
+  "private": true,
+  "type": "module",
+  "description": "The Node side of Restrodine for Android: router, screens server and the local database.",
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

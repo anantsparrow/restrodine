@@ -40,6 +40,7 @@ func main() {
 	s := api.New(cfg, pool)
 	go s.RunLifecycle(ctx)
 	go s.RunMessaging(ctx)
+	go s.RunReports(ctx)
 	go s.RunWebhooks(ctx)
 	go s.RunListener(ctx)
 	srv := &http.Server{Addr: cfg.Addr, Handler: s.Routes(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second}

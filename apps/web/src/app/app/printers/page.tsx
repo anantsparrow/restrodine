@@ -8,7 +8,7 @@ import { dateTime } from "@/lib/format";
 import { isDesktop } from "@/components/desktop";
 
 interface Named { id: string; name: string }
-interface Found { address: string; name: string; kind: "windows" | "network" }
+interface Found { address: string; name: string; kind: "windows" | "network" | "bluetooth" | "usb" }
 interface Agent { id: string; branchId: string; name: string; tokenHint: string; version: string | null; lastSeenAt: string | null; lastIp: string | null; online: boolean; found: Found[]; foundAt: string | null; desktop: boolean }
 interface Printer { id: string; branchId: string; agentId: string | null; name: string; role: "receipt" | "kitchen"; address: string; width: 32 | 42 | 48; stationId: string | null; autoKot: boolean; autoBill: boolean; openDrawer: boolean; copies: number }
 interface Job { id: string; printer: string; kind: string; status: "queued" | "printing" | "done" | "failed"; attempts: number; error: string | null; createdAt: string }
@@ -180,8 +180,12 @@ function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer |
   const err = useFormError();
   const set = (v: Partial<typeof f>) => setF((x) => ({ ...x, ...v }));
   const agents = data.agents.filter((a) => a.branchId === f.branchId);
-  const usb = f.address.startsWith("windows:");
-  const installed = (data.agents.find((a) => a.id === f.agentId)?.found ?? []).filter((x) => x.kind === "windows");
+  // How the printer is reached: on a Windows computer, by Bluetooth or USB on an Android phone or tablet, or the network.
+  const via = f.address.startsWith("windows:") ? "usb" : f.address.startsWith("bt:") ? "bt" : f.address.startsWith("usb:") ? "phone-usb" : "network";
+  const usb = via === "usb";
+  const agentFound = data.agents.find((a) => a.id === f.agentId)?.found ?? [];
+  const installed = agentFound.filter((x) => x.kind === "windows");
+  const onDevice = agentFound.filter((x) => x.kind === (via === "bt" ? "bluetooth" : "usb"));
   async function save(e: React.FormEvent) {
     e.preventDefault();
     err.clear();
@@ -195,12 +199,31 @@ function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer |
     <Dialog open onClose={onClose} title={!isNew ? `Edit ${printer!.name}` : "Add a printer"} width={520}
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" type="submit" form="printer-form" busy={busy}>{!isNew ? "Save" : "Add printer"}</Button></>}>
       <form id="printer-form" onSubmit={save} className="space-y-4">
-        <Segmented label="Connected by" value={usb ? "usb" : "network"} onChange={(v) => set({ address: v === "usb" ? (installed[0]?.address ?? "windows:") : "" })}
-          options={[{ value: "usb", label: "USB, on the computer" }, { value: "network", label: "Network (IP address)" }]} />
+        <Field id="pr-via" label="Connected by">
+          <Select id="pr-via" value={via} onChange={(e) => {
+            const v = e.target.value;
+            const pick = (k: Found["kind"], prefix: string) => agentFound.find((x) => x.kind === k)?.address ?? prefix;
+            set({ address: v === "usb" ? pick("windows", "windows:") : v === "bt" ? pick("bluetooth", "bt:") : v === "phone-usb" ? pick("usb", "usb:") : "" });
+          }}>
+            <option value="network">Network (Wi-Fi or cable, IP address)</option>
+            <option value="usb">USB, on the Windows computer</option>
+            <option value="bt">Bluetooth, paired with an Android phone or tablet</option>
+            <option value="phone-usb">USB, on an Android phone or tablet</option>
+          </Select>
+        </Field>
         <Segmented label="Printer for" value={f.role} onChange={(v) => set({ role: v })} options={[{ value: "receipt", label: "Bills and cash drawer" }, { value: "kitchen", label: "Kitchen tickets" }]} />
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="pr-name" label="Name" error={err.field("name")}><Input id="pr-name" value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder={f.role === "receipt" ? "Counter" : "Kitchen"} maxLength={60} autoFocus /></Field>
-          {usb ? (
+          {via === "bt" || via === "phone-usb" ? (
+            <Field id="pr-addr" label={via === "bt" ? "Bluetooth printer" : "Printer on the USB port"}
+              hint={onDevice.length ? "Found by the Restrodine app on the print agent's phone or tablet." : via === "bt" ? "Pair the printer in the phone's Bluetooth settings, open the Restrodine app, then tap Search again." : "Plug the printer into the phone with an OTG cable, open the Restrodine app, then tap Search again."}
+              error={err.field("address")}>
+              <Select id="pr-addr" value={f.address} onChange={(e) => set({ address: e.target.value })}>
+                {!onDevice.some((i) => i.address === f.address) && <option value={f.address}>{f.address.replace(/^(bt|usb):/, "") || "No printer found yet"}</option>}
+                {onDevice.map((i) => <option key={i.address} value={i.address}>{i.name}</option>)}
+              </Select>
+            </Field>
+          ) : usb ? (
             <Field id="pr-addr" label="Printer on the computer" hint={installed.length ? "As installed in Windows on the print agent's computer." : "Its name as shown in Windows under Printers & scanners."} error={err.field("address")}>
               {installed.length > 0 ? (
                 <Select id="pr-addr" value={f.address} onChange={(e) => set({ address: e.target.value })}>
@@ -283,8 +306,8 @@ function FoundCard({ data, branch, onAdd, onReload }: { data: Data | null | unde
             ) : rows.map(({ f, a }) => (
               <tr key={a.id + f.address}>
                 <td className="font-medium text-heading">{f.name}</td>
-                <td className="text-muted">{f.kind === "windows" ? "USB or installed in Windows" : "Network"}</td>
-                <td className="font-mono text-[13px] text-muted">{f.address.replace(/^windows:/, "")}</td>
+                <td className="text-muted">{f.kind === "windows" ? "USB or installed in Windows" : f.kind === "bluetooth" ? "Bluetooth" : f.kind === "usb" ? "USB on the phone" : "Network"}</td>
+                <td className="font-mono text-[13px] text-muted">{f.address.replace(/^(windows|bt|usb):/, "")}</td>
                 <td className="text-muted">{a.name}{branch ? ` · ${branch(a.branchId)}` : ""}</td>
                 <td className="r"><Button size="sm" onClick={() => onAdd(f, a)}>Add</Button></td>
               </tr>

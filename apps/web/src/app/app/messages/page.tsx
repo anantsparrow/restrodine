@@ -1,7 +1,8 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useToast } from "@/components/toast";
-import { Badge, Banner, Button, Card, Field, Input, PageHeader, Segmented, Skeleton } from "@/components/ui";
+import { Badge, Banner, Button, Card, Field, Input, PageHeader, Segmented, Select, Skeleton } from "@/components/ui";
 import { api, useApi, useFormError } from "@/lib/client";
 import { dateTime } from "@/lib/format";
 
@@ -9,10 +10,11 @@ interface Tpl { name: string; lang: string }
 interface Settings {
   smsEnabled: boolean; smsProvider: "" | "twilio" | "msg91"; smsAccount: string; smsSender: string; smsTemplates: Record<string, string>;
   waEnabled: boolean; waPhoneId: string; waTemplates: Record<string, Tpl>; events: string[];
+  waVia: "restrodine" | "own"; reportFreqs: string[]; reportPhones: string[]; reportHour: number;
 }
 interface Sent { id: string; channel: "sms" | "whatsapp"; to: string; event: string; body: string; status: "queued" | "sending" | "sent" | "failed"; error: string | null; attempts: number; createdAt: string; sentAt: string | null }
 interface Data {
-  settings: Settings; hasSmsSecret: boolean; hasWaToken: boolean; planSms: boolean; planWhatsapp: boolean; canStore: boolean;
+  settings: Settings; platformWhatsapp: { live: boolean; number: string }; hasSmsSecret: boolean; hasWaToken: boolean; planSms: boolean; planWhatsapp: boolean; canStore: boolean;
   events: { key: string; label: string; example: string }[]; recent: Sent[]; sent30: number; failed30: number; dailyCap: number;
 }
 
@@ -22,13 +24,21 @@ const STATUS: Record<Sent["status"], { label: string; tone: "ok" | "bad" | "neut
 const CHANNEL = { sms: "SMS", whatsapp: "WhatsApp" };
 
 export default function MessagesPage() {
-  const { data, reload } = useApi<Data>("/messaging");
+  const { data, error, reload } = useApi<Data>("/messaging");
+  if (error && !data) return (
+    <div>
+      <PageHeader title="Messages" description="Order updates, bills and sales reports on WhatsApp and SMS." />
+      <Banner tone={error.code === "feature_unavailable" ? "neutral" : "bad"}>
+        {error.code === "feature_unavailable" ? <>Your plan doesn&apos;t include messages. <Link href="/app/billing" className="font-medium underline">See plans</Link></> : error.message}
+      </Banner>
+    </div>
+  );
   if (!data) return <div className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-80" /></div>;
   const on = data.settings.smsEnabled || data.settings.waEnabled;
   return (
     <div>
       <PageHeader title="Messages to guests"
-        description={on ? `${data.sent30.toLocaleString("en-IN")} sent in the last 30 days${data.failed30 ? `, ${data.failed30} not sent` : ""}. Sent through your own provider account, which bills you for them.` : "Text guests when their order is ready, on its way, or their table is booked. Sent through your own WhatsApp or SMS account."} />
+        description={on ? `${data.sent30.toLocaleString("en-IN")} sent in the last 30 days${data.failed30 ? `, ${data.failed30} not sent` : ""}.` : "Message guests on WhatsApp when their order is ready, on its way, their table is booked, or their bill is paid. Get your sales reports on WhatsApp too."} />
       {!data.canStore && <div className="mb-6"><Banner tone="warn">Keys can&apos;t be stored on this server yet, so messages can&apos;t be switched on. Ask support to set APP_SECRET.</Banner></div>}
       <div className="grid gap-5 xl:grid-cols-[1.2fr_1fr]">
         <SettingsForm data={data} onSaved={() => void reload()} />
@@ -51,6 +61,9 @@ function SettingsForm({ data, onSaved }: { data: Data; onSaved: () => void }) {
   useEffect(() => setF(data.settings), [data.settings]);
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setF((x) => ({ ...x, [k]: v }));
   const chosen = data.events.filter((e) => f.events.includes(e.key));
+  const own = f.waVia === "own";
+  // With your own WhatsApp account: a template per message (waitlist calls go by SMS), and one for reports.
+  const ownTemplates = [...chosen.filter((e) => e.key !== "table_ready"), ...(f.reportFreqs.length ? [{ key: "report", label: "Sales report", example: "" }] : [])];
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -80,13 +93,21 @@ function SettingsForm({ data, onSaved }: { data: Data; onSaved: () => void }) {
       </Card>
 
       {data.planWhatsapp && (
-        <Card title="WhatsApp" description="Uses the WhatsApp Cloud API with your Meta business account. WhatsApp only sends templates Meta has approved.">
+        <Card title="WhatsApp" description={own ? "Uses the WhatsApp Cloud API with your own Meta business account. WhatsApp only sends templates Meta has approved." : "Messages come from Restrodine's WhatsApp number and name your restaurant. Nothing to set up."}>
           <div className="space-y-4">
             <label className="flex items-start gap-3 text-sm">
               <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-brand)]" disabled={!data.canStore} checked={f.waEnabled} onChange={(e) => set("waEnabled", e.target.checked)} />
               <span className="font-medium text-heading">Send WhatsApp messages</span>
             </label>
             {f.waEnabled && (
+              <Segmented label="Send from" value={f.waVia} onChange={(v) => set("waVia", v)}
+                options={[{ value: "restrodine", label: data.platformWhatsapp.number ? `Restrodine (${data.platformWhatsapp.number})` : "Restrodine's number" }, { value: "own", label: "My own WhatsApp account" }]} />
+            )}
+            {err.field("waVia") && <p className="text-[13px] text-bad">{err.field("waVia")}</p>}
+            {f.waEnabled && !own && !data.platformWhatsapp.live && (
+              <Banner tone="warn">Restrodine&apos;s WhatsApp number is still being set up. Use your own WhatsApp account for now, or check back soon.</Banner>
+            )}
+            {f.waEnabled && own && (
               <>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field id="wa-phone" label="Phone number ID" hint="In WhatsApp Manager, under API setup." error={err.field("waPhoneId")}>
@@ -96,12 +117,12 @@ function SettingsForm({ data, onSaved }: { data: Data; onSaved: () => void }) {
                     <Input id="wa-token" type="password" value={waToken} onChange={(e) => setWaToken(e.target.value)} autoComplete="new-password" placeholder={data.hasWaToken ? "Saved" : ""} invalid={!!err.field("waToken")} />
                   </Field>
                 </div>
-                {chosen.length > 0 && (
+                {ownTemplates.length > 0 && (
                   <fieldset>
                     <legend className="text-sm font-medium text-heading">Template for each message</legend>
-                    <p className="mt-0.5 text-[13px] text-muted">The template&apos;s body gets the restaurant name, then the order number (or party size and time for bookings).</p>
+                    <p className="mt-0.5 text-[13px] text-muted">The template&apos;s body gets the restaurant name, then the order number (or party size and time for bookings). Bills: restaurant, bill number, amount, and a URL button ending in {"{{1}}"} for the bill link. Reports: period, restaurant, dates, sales, bills, average bill, top item.</p>
                     <div className="mt-2 space-y-2">
-                      {chosen.map((ev) => {
+                      {ownTemplates.map((ev) => {
                         const t = f.waTemplates[ev.key] ?? { name: "", lang: "en" };
                         return (
                           <div key={ev.key} className="grid grid-cols-[140px_1fr_80px] items-center gap-2 text-sm">
@@ -120,6 +141,8 @@ function SettingsForm({ data, onSaved }: { data: Data; onSaved: () => void }) {
           </div>
         </Card>
       )}
+
+      {data.planWhatsapp && <ReportsCard f={f} set={set} err={err} />}
 
       {data.planSms && (
         <Card title="SMS" description="Through your Twilio or MSG91 account. In India, SMS needs DLT-registered templates; MSG91 handles that by template ID.">
@@ -233,6 +256,47 @@ function Recent({ data }: { data: Data }) {
           ))}
         </ul>
       )}
+    </Card>
+  );
+}
+
+const FREQS = [
+  { key: "daily", label: "Daily", hint: "Yesterday's sales, every morning" },
+  { key: "weekly", label: "Weekly", hint: "Last week, on Mondays" },
+  { key: "monthly", label: "Monthly", hint: "Last month, on the 1st" },
+];
+
+function ReportsCard({ f, set, err }: { f: Settings; set: <K extends keyof Settings>(k: K, v: Settings[K]) => void; err: ReturnType<typeof useFormError> }) {
+  const [phones, setPhones] = useState(f.reportPhones.join(", "));
+  useEffect(() => setPhones(f.reportPhones.join(", ")), [f.reportPhones]);
+  const hour = (h: number) => `${h % 12 || 12}:00 ${h < 12 ? "am" : "pm"}`;
+  return (
+    <Card title="Sales reports on WhatsApp" description="Sales, bills, average bill and the top item, sent to you on WhatsApp. Needs WhatsApp switched on above.">
+      <div className="space-y-4">
+        <div className="grid gap-2 sm:grid-cols-3">
+          {FREQS.map((x) => (
+            <label key={x.key} className="flex items-start gap-3 rounded-md p-3 text-sm ring-1 ring-inset ring-line">
+              <input type="checkbox" className="mt-0.5 size-4 accent-[var(--color-brand)]" checked={f.reportFreqs.includes(x.key)}
+                onChange={(e) => set("reportFreqs", e.target.checked ? [...f.reportFreqs, x.key] : f.reportFreqs.filter((k) => k !== x.key))} />
+              <span><span className="font-medium text-heading">{x.label}</span><span className="block text-[13px] text-muted">{x.hint}</span></span>
+            </label>
+          ))}
+        </div>
+        {err.field("reportFreqs") && <p className="text-[13px] text-bad">{err.field("reportFreqs")}</p>}
+        {f.reportFreqs.length > 0 && (
+          <div className="grid gap-4 sm:grid-cols-[1fr_160px]">
+            <Field id="rep-phones" label="Send to" hint="Up to 5 mobile numbers, separated by commas." error={err.field("reportPhones")}>
+              <Input id="rep-phones" inputMode="tel" value={phones} placeholder="+91 98765 43210"
+                onChange={(e) => { setPhones(e.target.value); set("reportPhones", e.target.value.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean)); }} invalid={!!err.field("reportPhones")} />
+            </Field>
+            <Field id="rep-hour" label="Time">
+              <Select id="rep-hour" value={String(f.reportHour)} onChange={(e) => set("reportHour", Number(e.target.value))}>
+                {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hour(h)}</option>)}
+              </Select>
+            </Field>
+          </div>
+        )}
+      </div>
     </Card>
   );
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -678,7 +679,9 @@ func (s *Server) getBillingSettings(w http.ResponseWriter, r *http.Request) erro
 	if err := s.DB.QueryRow(ctx, `SELECT tax_id FROM restaurants WHERE id=$1`, t.RestaurantID).Scan(&taxID); err != nil {
 		return err
 	}
-	return ok(w, map[string]any{"settings": bs, "taxGroups": groups, "taxId": taxID, "country": t.Country})
+	var google *string
+	_ = s.DB.QueryRow(ctx, `SELECT google_review_url FROM feedback_settings WHERE restaurant_id=$1`, t.RestaurantID).Scan(&google)
+	return ok(w, map[string]any{"settings": bs, "taxGroups": groups, "taxId": taxID, "country": t.Country, "googleReview": google != nil && *google != ""})
 }
 
 func (s *Server) putBillingSettings(w http.ResponseWriter, r *http.Request) error {
@@ -723,10 +726,51 @@ func (s *Server) putBillingSettings(w http.ResponseWriter, r *http.Request) erro
 	if upi != "" && !upiID.MatchString(upi) {
 		return invalid("upiId", "A UPI ID looks like name@bank.")
 	}
+	// A client from before the bill options leaves them out: keep what is saved.
+	if b.BillQR == "" {
+		old, err := loadBillingSettings(ctx, s.DB, t.RestaurantID)
+		if err != nil {
+			return err
+		}
+		b.BillQR, b.BillQRLabel, b.BillQRURL = old.BillQR, old.BillQRLabel, old.BillQRURL
+		b.ShowCashier, b.ShowGuest, b.ShowTaxBase, b.ShowSAC = old.ShowCashier, old.ShowGuest, old.ShowTaxBase, old.ShowSAC
+	}
+	b.BillQRLabel, b.BillQRURL = strings.TrimSpace(b.BillQRLabel), strings.TrimSpace(b.BillQRURL)
+	if len([]rune(b.BillQRLabel)) > 60 {
+		return invalid("billQrLabel", "Keep the words above the QR to 60 characters.")
+	}
+	switch b.BillQR {
+	case "none", "order", "menu":
+	case "review":
+		var google *string
+		_ = s.DB.QueryRow(ctx, `SELECT google_review_url FROM feedback_settings WHERE restaurant_id=$1`, t.RestaurantID).Scan(&google)
+		if google == nil || *google == "" {
+			return invalid("billQr", "Add your Google review link under Feedback first.")
+		}
+	case "upi":
+		if t.Country != "IN" {
+			return invalid("billQr", "UPI is for restaurants in India.")
+		}
+		if upi == "" {
+			return invalid("billQr", "Enter your UPI ID to print a UPI QR.")
+		}
+	case "custom":
+		u, err := url.Parse(b.BillQRURL)
+		if b.BillQRURL == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || len(b.BillQRURL) > 300 {
+			return invalid("billQrUrl", "Enter the full link, starting with https://")
+		}
+		if b.BillQRLabel == "" {
+			return invalid("billQrLabel", "Say what the QR is for, like \"Follow us on Instagram\".")
+		}
+	default:
+		return invalid("billQr", "Choose what the QR code on the bill does.")
+	}
 	if _, err := s.DB.Exec(ctx, `UPDATE billing_settings SET upi_id=$12, prices_include_tax=$2, service_charge_bp=$3, service_charge_types=$4, service_charge_taxable=$5, round_total=$6,
-		bill_prefix=$7, fy_start_month=$8, bill_header=$9, bill_footer=$10, require_register=$11, pay_at_table=$13, auto_close=$14, print_logo=$15, updated_at=now() WHERE restaurant_id=$1`,
+		bill_prefix=$7, fy_start_month=$8, bill_header=$9, bill_footer=$10, require_register=$11, pay_at_table=$13, auto_close=$14, print_logo=$15,
+		bill_qr=$16, bill_qr_label=$17, bill_qr_url=$18, bill_show_cashier=$19, bill_show_guest=$20, bill_show_tax_base=$21, bill_show_sac=$22, updated_at=now() WHERE restaurant_id=$1`,
 		t.RestaurantID, b.PricesIncludeTax, b.ServiceChargeBp, b.ServiceChargeTypes, b.ServiceChargeTaxable, b.RoundTotal, prefix, b.FYStartMonth,
-		truncate(strings.TrimSpace(b.BillHeader), 300), truncate(strings.TrimSpace(b.BillFooter), 300), b.RequireRegister, nullable(upi), b.PayAtTable, b.AutoClose, b.PrintLogo); err != nil {
+		truncate(strings.TrimSpace(b.BillHeader), 300), truncate(strings.TrimSpace(b.BillFooter), 300), b.RequireRegister, nullable(upi), b.PayAtTable, b.AutoClose, b.PrintLogo,
+		b.BillQR, b.BillQRLabel, b.BillQRURL, b.ShowCashier, b.ShowGuest, b.ShowTaxBase, b.ShowSAC); err != nil {
 		return err
 	}
 	if _, err := s.DB.Exec(ctx, `UPDATE restaurants SET tax_id=$2 WHERE id=$1`, t.RestaurantID, nullable(taxID)); err != nil {

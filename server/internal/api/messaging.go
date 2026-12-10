@@ -30,7 +30,8 @@ var messageEvents = []struct{ Key, Label, Example string }{
 	{"order_ready", "Order ready", "Spice Route Cafe: your order #47 is ready. Please collect it at the counter."},
 	{"out_for_delivery", "Out for delivery", "Spice Route Cafe: your order #47 is on its way."},
 	{"booking_confirmed", "Booking confirmed", "Spice Route Cafe: your table for 4 is booked for Fri 6 Dec, 8:00 pm."},
-	{"table_ready", "Waitlist: table ready (SMS)", "Spice Route Cafe: Priya, your table is ready. Please come to the host stand."},
+	{"table_ready", "Waitlist: table ready", "Spice Route Cafe: Priya, your table is ready. Please come to the host stand."},
+	{"bill_sent", "Bill after payment (WhatsApp)", "Thank you for visiting Spice Route Cafe. Your bill B-1042 for ₹1,180.00 is ready. [View bill]"},
 }
 
 const messagesPerDay = 2000 // a restaurant's cap, so a mistake can't run up a large bill with their provider
@@ -50,17 +51,25 @@ type messagingSettings struct {
 	WAPhoneID    string                 `json:"waPhoneId"`
 	WATemplates  map[string]msgTemplate `json:"waTemplates"`
 	Events       []string               `json:"events"`
+	WAVia        string                 `json:"waVia"` // "restrodine": Restrodine's number; "own": the restaurant's Meta account
+	ReportFreqs  []string               `json:"reportFreqs"`
+	ReportPhones []string               `json:"reportPhones"`
+	ReportHour   int                    `json:"reportHour"`
+	billsSince   *time.Time
 	smsSecret    []byte
 	waToken      []byte
 }
 
 func loadMessaging(ctx context.Context, q dbtx, rid string) (*messagingSettings, error) {
-	m := &messagingSettings{SMSTemplates: map[string]string{}, WATemplates: map[string]msgTemplate{}, Events: []string{"order_ready", "booking_confirmed", "out_for_delivery", "table_ready"}}
+	m := &messagingSettings{SMSTemplates: map[string]string{}, WATemplates: map[string]msgTemplate{}, Events: []string{"order_ready", "booking_confirmed", "out_for_delivery", "table_ready"},
+		WAVia: "restrodine", ReportFreqs: []string{}, ReportPhones: []string{}, ReportHour: 9}
 	var provider, account, sender, phoneID, smsSecret, waToken *string
 	var waT, smsT []byte
-	err := q.QueryRow(ctx, `SELECT sms_enabled, sms_provider, sms_account, sms_secret, sms_sender, wa_enabled, wa_phone_id, wa_token, wa_templates, sms_templates, events
+	err := q.QueryRow(ctx, `SELECT sms_enabled, sms_provider, sms_account, sms_secret, sms_sender, wa_enabled, wa_phone_id, wa_token, wa_templates, sms_templates, events,
+			wa_via, report_freqs, report_phones, report_hour, bills_since
 		FROM messaging_settings WHERE restaurant_id=$1`, rid).
-		Scan(&m.SMSEnabled, &provider, &account, &smsSecret, &sender, &m.WAEnabled, &phoneID, &waToken, &waT, &smsT, &m.Events)
+		Scan(&m.SMSEnabled, &provider, &account, &smsSecret, &sender, &m.WAEnabled, &phoneID, &waToken, &waT, &smsT, &m.Events,
+			&m.WAVia, &m.ReportFreqs, &m.ReportPhones, &m.ReportHour, &m.billsSince)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return m, nil
 	}
@@ -129,8 +138,13 @@ func (s *Server) getMessaging(w http.ResponseWriter, r *http.Request) error {
 	for _, e := range messageEvents {
 		events = append(events, map[string]string{"key": e.Key, "label": e.Label, "example": strings.ReplaceAll(e.Example, "Spice Route Cafe", t.Name)})
 	}
+	pw, err := s.platformWhatsApp(ctx)
+	if err != nil {
+		return err
+	}
 	return ok(w, map[string]any{
-		"settings": m, "hasSmsSecret": len(m.smsSecret) > 0, "hasWaToken": len(m.waToken) > 0,
+		"platformWhatsapp": map[string]any{"live": pw.Enabled, "number": pw.DisplayPhone},
+		"settings":         m, "hasSmsSecret": len(m.smsSecret) > 0, "hasWaToken": len(m.waToken) > 0,
 		"planSms": t.Has("sms"), "planWhatsapp": t.Has("whatsapp"), "canStore": len(s.Cfg.AppSecret) >= 32,
 		"events": events, "recent": recent, "sent30": sent, "failed30": failed, "dailyCap": messagesPerDay,
 	})
@@ -191,14 +205,64 @@ func (s *Server) putMessaging(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	if b.WAEnabled {
+	if b.WAVia != "own" {
+		b.WAVia = "restrodine"
+	}
+	if b.ReportHour < 0 || b.ReportHour > 23 {
+		return invalid("reportHour", "Choose an hour.")
+	}
+	freqs := []string{}
+	for _, f := range b.ReportFreqs {
+		if (f == "daily" || f == "weekly" || f == "monthly") && !slices.Contains(freqs, f) {
+			freqs = append(freqs, f)
+		}
+	}
+	phones := []string{}
+	for _, ph := range b.ReportPhones {
+		if strings.TrimSpace(ph) == "" {
+			continue
+		}
+		e := e164(ph, t.Country)
+		if e == "" {
+			return invalid("reportPhones", ph+" isn't a mobile number.")
+		}
+		if !slices.Contains(phones, e) {
+			phones = append(phones, e)
+		}
+	}
+	if len(phones) > 5 {
+		return invalid("reportPhones", "Send reports to up to 5 numbers.")
+	}
+	if len(freqs) > 0 && len(phones) == 0 {
+		return invalid("reportPhones", "Enter the number the reports go to.")
+	}
+	if len(freqs) > 0 && !b.WAEnabled {
+		return invalid("reportFreqs", "Reports come on WhatsApp: switch WhatsApp on too.")
+	}
+	if b.WAEnabled && b.WAVia == "restrodine" {
+		pw, err := s.platformWhatsApp(ctx)
+		if err != nil {
+			return err
+		}
+		if !pw.Enabled {
+			return invalid("waVia", "Restrodine's WhatsApp number isn't ready yet. Use your own WhatsApp account, or try again later.")
+		}
+	}
+	if b.WAEnabled && b.WAVia == "own" {
 		switch {
 		case b.WAPhoneID == "":
 			return invalid("waPhoneId", "Enter the phone number ID from WhatsApp Manager.")
 		case b.WAToken == "" && len(old.waToken) == 0:
 			return invalid("waToken", "Enter a WhatsApp access token.")
 		}
-		for _, e := range events {
+		need := append([]string{}, events...)
+		if len(freqs) > 0 {
+			need = append(need, "report")
+		}
+		for _, e := range need {
+			if e == "table_ready" {
+				continue // goes by SMS with your own account
+			}
 			if strings.TrimSpace(b.WATemplates[e].Name) == "" {
 				return invalid("waTemplates", "WhatsApp sends approved templates only. Enter a template name for each message you switched on.")
 			}
@@ -217,15 +281,26 @@ func (s *Server) putMessaging(w http.ResponseWriter, r *http.Request) error {
 	}
 	waT, _ := json.Marshal(cleanTemplates(b.WATemplates))
 	smsT, _ := json.Marshal(cleanIDs(b.SMSTemplates))
-	_, err = s.DB.Exec(ctx, `INSERT INTO messaging_settings (restaurant_id, sms_enabled, sms_provider, sms_account, sms_secret, sms_sender, wa_enabled, wa_phone_id, wa_token, wa_templates, sms_templates, events, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,now())
+	// Bills go out only for bills made after sending them was switched on.
+	billsSince := old.billsSince
+	billsOn := b.WAEnabled && slices.Contains(events, "bill_sent")
+	if !billsOn {
+		billsSince = nil
+	} else if billsSince == nil {
+		now := time.Now()
+		billsSince = &now
+	}
+	_, err = s.DB.Exec(ctx, `INSERT INTO messaging_settings (restaurant_id, sms_enabled, sms_provider, sms_account, sms_secret, sms_sender, wa_enabled, wa_phone_id, wa_token, wa_templates, sms_templates, events,
+			wa_via, report_freqs, report_phones, report_hour, bills_since, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())
 		ON CONFLICT (restaurant_id) DO UPDATE SET sms_enabled=$2, sms_provider=$3, sms_account=$4, sms_secret=$5, sms_sender=$6, wa_enabled=$7, wa_phone_id=$8, wa_token=$9,
-			wa_templates=$10, sms_templates=$11, events=$12, updated_at=now()`,
-		t.RestaurantID, b.SMSEnabled, nullable(b.SMSProvider), nullable(b.SMSAccount), smsSecret, nullable(b.SMSSender), b.WAEnabled, nullable(b.WAPhoneID), waToken, waT, smsT, events)
+			wa_templates=$10, sms_templates=$11, events=$12, wa_via=$13, report_freqs=$14, report_phones=$15, report_hour=$16, bills_since=$17, updated_at=now()`,
+		t.RestaurantID, b.SMSEnabled, nullable(b.SMSProvider), nullable(b.SMSAccount), smsSecret, nullable(b.SMSSender), b.WAEnabled, nullable(b.WAPhoneID), waToken, waT, smsT, events,
+		b.WAVia, freqs, phones, b.ReportHour, billsSince)
 	if err != nil {
 		return err
 	}
-	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "messaging.settings", map[string]any{"sms": b.SMSEnabled, "provider": b.SMSProvider, "whatsapp": b.WAEnabled, "events": events,
+	s.audit(ctx, &t.RestaurantID, &u.ID, clientIP(r), "messaging.settings", map[string]any{"sms": b.SMSEnabled, "provider": b.SMSProvider, "whatsapp": b.WAEnabled, "via": b.WAVia, "events": events, "reports": freqs,
 		"smsKeyChanged": b.SMSSecret != "", "waTokenChanged": b.WAToken != ""})
 	return ok(w, map[string]any{"ok": true})
 }
@@ -294,6 +369,9 @@ func (s *Server) testMessage(w http.ResponseWriter, r *http.Request) error {
 		return invalid("phone", "Enter a mobile number to send the test to.")
 	}
 	msg := outMessage{Channel: b.Channel, To: to, Event: "order_ready", Params: []string{t.Name, "1"}, Body: t.Name + ": this is a test message from Restrodine. Your messages are set up."}
+	if b.Channel == "whatsapp" && m.WAVia == "restrodine" {
+		msg.Params = platformParams("order_ready", t.Name, "1", "takeaway", "")
+	}
 	switch b.Channel {
 	case "sms":
 		if !m.SMSEnabled {
@@ -339,37 +417,45 @@ func (s *Server) RunMessaging(ctx context.Context) {
 func (s *Server) queueMessages(ctx context.Context) error {
 	rows, err := s.DB.Query(ctx, `
 		WITH ms AS (
-			SELECT m.*, re.name AS rname, re.country, re.timezone, p.features FROM messaging_settings m
+			SELECT m.*, re.name AS rname, re.country, re.timezone, re.slug, re.currency, p.features FROM messaging_settings m
 			JOIN restaurants re ON re.id=m.restaurant_id JOIN plans p ON p.id=re.plan_id
-			WHERE (m.sms_enabled OR m.wa_enabled) AND re.status IN ('trialing','active','past_due')
+			WHERE ((m.sms_enabled AND 'sms' = ANY(p.features)) OR (m.wa_enabled AND 'whatsapp' = ANY(p.features))) AND re.status IN ('trialing','active','past_due')
 		)
-		SELECT ms.restaurant_id, ms.rname, ms.country, ms.timezone, ms.features, ms.sms_enabled, ms.wa_enabled, ev.event, ev.ref_id, ev.phone, ev.p1, ev.p2, ev.p3, ev.at
+		SELECT ms.restaurant_id, ms.rname, ms.country, ms.timezone, ms.features, ms.sms_enabled, ms.wa_enabled, ms.wa_via, ev.event, ev.ref_id, ev.phone, ev.p1, ev.p2, ev.p3, ev.p4, ev.at
 		FROM ms JOIN LATERAL (
-			SELECT 'order_ready' AS event, o.id AS ref_id, coalesce(o.customer_phone, c.phone) AS phone, o.number::text AS p1, o.type AS p2, ''::text AS p3, e.created_at AS at
+			SELECT 'order_ready' AS event, o.id AS ref_id, coalesce(o.customer_phone, c.phone) AS phone, o.number::text AS p1, o.type AS p2, ''::text AS p3, ''::text AS p4, e.created_at AS at
 			FROM order_events e JOIN orders o ON o.id=e.order_id LEFT JOIN customers c ON c.id=o.customer_id
 			WHERE e.status='ready' AND e.created_at > now() - interval '30 minutes' AND o.restaurant_id=ms.restaurant_id AND 'order_ready' = ANY(ms.events)
 			UNION ALL
-			SELECT 'out_for_delivery', o.id, coalesce(o.customer_phone, c.phone), o.number::text, coalesce(d.name,''), '', e.created_at
+			SELECT 'out_for_delivery', o.id, coalesce(o.customer_phone, c.phone), o.number::text, coalesce(d.name,''), '', '', e.created_at
 			FROM order_events e JOIN orders o ON o.id=e.order_id LEFT JOIN customers c ON c.id=o.customer_id LEFT JOIN drivers d ON d.id=o.driver_id
 			WHERE e.status='delivery_picked_up' AND e.created_at > now() - interval '30 minutes' AND o.restaurant_id=ms.restaurant_id AND 'out_for_delivery' = ANY(ms.events)
 			UNION ALL
-			SELECT 'booking_confirmed', r.id, r.phone, r.party_size::text, to_char(r.starts_at AT TIME ZONE ms.timezone, 'Dy FMDD Mon, FMHH12:MI am'), '', r.updated_at
+			SELECT 'booking_confirmed', r.id, r.phone, r.party_size::text, to_char(r.starts_at AT TIME ZONE ms.timezone, 'Dy FMDD Mon, FMHH12:MI am'), '', '', r.updated_at
 			FROM reservations r
 			WHERE r.status='confirmed' AND r.updated_at > now() - interval '30 minutes' AND r.starts_at > now() AND r.restaurant_id=ms.restaurant_id AND 'booking_confirmed' = ANY(ms.events)
 			UNION ALL
-			SELECT 'table_ready', w.id, w.phone, w.name, '', '', w.called_at
+			SELECT 'table_ready', w.id, w.phone, w.name, '', '', '', w.called_at
 			FROM waitlist w
 			WHERE w.status='called' AND w.called_at > now() - interval '30 minutes' AND w.restaurant_id=ms.restaurant_id AND 'table_ready' = ANY(ms.events)
+			UNION ALL
+			-- Bills: paid, made after sending them was switched on, at most 6 hours ago (bills made offline arrive late).
+			SELECT 'bill_sent', o.id, coalesce(o.customer_phone, c.phone), o.bill_no, o.total::text, ms.currency, ms.slug || '/order/' || o.guest_token, o.billed_at
+			FROM orders o LEFT JOIN customers c ON c.id=o.customer_id
+			WHERE o.restaurant_id=ms.restaurant_id AND 'bill_sent' = ANY(ms.events) AND ms.wa_enabled AND 'whatsapp' = ANY(ms.features) AND ms.bills_since IS NOT NULL
+				AND o.payment_status='paid' AND o.status <> 'cancelled' AND o.bill_no IS NOT NULL
+				AND o.billed_at > greatest(now() - interval '6 hours', ms.bills_since)
 		) ev ON true
 		WHERE ev.phone IS NOT NULL AND NOT EXISTS (SELECT 1 FROM message_outbox x WHERE x.ref_id=ev.ref_id AND x.event=ev.event)
+		ORDER BY ev.at
 		LIMIT 500`)
 	if err != nil {
 		return err
 	}
 	type pending struct {
-		rid, name, country, event, ref, phone, p1, p2, p3 string
-		features                                          []string
-		sms, wa                                           bool
+		rid, name, country, via, event, ref, phone, p1, p2, p3, p4 string
+		features                                                   []string
+		sms, wa                                                    bool
 	}
 	var list []pending
 	for rows.Next() {
@@ -377,7 +463,7 @@ func (s *Server) queueMessages(ctx context.Context) error {
 		var tz string
 		var at time.Time
 		var country *string
-		if err := rows.Scan(&p.rid, &p.name, &country, &tz, &p.features, &p.sms, &p.wa, &p.event, &p.ref, &p.phone, &p.p1, &p.p2, &p.p3, &at); err != nil {
+		if err := rows.Scan(&p.rid, &p.name, &country, &tz, &p.features, &p.sms, &p.wa, &p.via, &p.event, &p.ref, &p.phone, &p.p1, &p.p2, &p.p3, &p.p4, &at); err != nil {
 			rows.Close()
 			return err
 		}
@@ -388,11 +474,29 @@ func (s *Server) queueMessages(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	// Every event picked up leaves an outbox row, sent or not, so it is never picked up again and can't
+	// crowd out other restaurants' messages.
+	notSent := func(p pending, to, why string) error {
+		ch := "whatsapp"
+		if !p.wa || !slices.Contains(p.features, "whatsapp") {
+			ch = "sms"
+		}
+		if to == "" {
+			to = truncate(p.phone, 30)
+		}
+		_, err := s.DB.Exec(ctx, `INSERT INTO message_outbox (restaurant_id, channel, to_phone, event, params, body, ref_id, status, error) VALUES ($1,$2,$3,$4,'{}','',$5,'failed',$6)
+			ON CONFLICT (ref_id, event, channel, to_phone) WHERE ref_id IS NOT NULL DO NOTHING`, p.rid, ch, to, p.event, p.ref, why)
+		return err
+	}
 	for _, p := range list {
 		to := e164(p.phone, p.country)
 		if to == "" {
+			if err := notSent(p, "", "Not a phone number we can message."); err != nil {
+				return err
+			}
 			continue
 		}
+		queued := 0
 		params, body := messageText(p.event, p.name, p.p1, p.p2, p.p3)
 		for _, ch := range []struct {
 			name string
@@ -402,11 +506,27 @@ func (s *Server) queueMessages(ctx context.Context) error {
 			if !ch.on || !slices.Contains(p.features, ch.feat) {
 				continue
 			}
-			if p.event == "table_ready" && ch.name != "sms" {
-				continue // waitlist calls go by SMS only
+			if p.event == "table_ready" && ch.name != "sms" && p.via != "restrodine" {
+				continue // with the restaurant's own account, waitlist calls go by SMS only
 			}
-			if _, err := s.DB.Exec(ctx, `INSERT INTO message_outbox (restaurant_id, channel, to_phone, event, params, body, ref_id) VALUES ($1,$2,$3,$4,$5,$6,$7)
-				ON CONFLICT (ref_id, event, channel) WHERE ref_id IS NOT NULL DO NOTHING`, p.rid, ch.name, to, p.event, params, body, p.ref); err != nil {
+			if p.event == "bill_sent" && ch.name != "whatsapp" {
+				continue // bills go on WhatsApp only
+			}
+			chParams, button := params, ""
+			if ch.name == "whatsapp" && p.via == "restrodine" && p.event != "bill_sent" {
+				chParams = platformParams(p.event, p.name, p.p1, p.p2, p.p3)
+			}
+			if p.event == "bill_sent" {
+				button = p.p4
+			}
+			if _, err := s.DB.Exec(ctx, `INSERT INTO message_outbox (restaurant_id, channel, to_phone, event, params, body, ref_id, button) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+				ON CONFLICT (ref_id, event, channel, to_phone) WHERE ref_id IS NOT NULL DO NOTHING`, p.rid, ch.name, to, p.event, chParams, body, p.ref, nullable(button)); err != nil {
+				return err
+			}
+			queued++
+		}
+		if queued == 0 {
+			if err := notSent(p, to, "No channel is switched on for this message."); err != nil {
 				return err
 			}
 		}
@@ -435,6 +555,12 @@ func messageText(event, restaurant, p1, p2, p3 string) ([]string, string) {
 		return []string{restaurant, p1}, fmt.Sprintf("%s: %s, your table is ready. Please come to the host stand.", restaurant, p1)
 	case "booking_confirmed":
 		return []string{restaurant, p1, p2}, fmt.Sprintf("%s: your table for %s is booked for %s.", restaurant, p1, p2)
+	case "bill_sent":
+		// p1 the bill number, p2 the total in minor units, p3 the currency.
+		var minor int64
+		fmt.Sscan(p2, &minor)
+		amount := formatMoney(minor, p3)
+		return []string{restaurant, p1, amount}, fmt.Sprintf("Thank you for visiting %s. Your bill %s for %s is ready.", restaurant, p1, amount)
 	}
 	return []string{restaurant}, restaurant
 }
@@ -474,6 +600,9 @@ type outMessage struct {
 	Event   string
 	Params  []string
 	Body    string
+	Button  string // the URL button's own part, for templates whose link ends in {{1}}
+	// A PDF attached as the template's header (the bill): where WhatsApp fetches it, and its file name.
+	Document, DocumentName string
 }
 
 // sendDue sends queued messages that are due. Rows are claimed with SKIP LOCKED so two API servers never send one twice.
@@ -484,7 +613,7 @@ func (s *Server) sendDue(ctx context.Context) error {
 	}
 	rows, err := s.DB.Query(ctx, `UPDATE message_outbox SET status='sending', attempts=attempts+1, next_try_at=now()
 		WHERE id IN (SELECT id FROM message_outbox WHERE status='queued' AND next_try_at <= now() ORDER BY next_try_at LIMIT 25 FOR UPDATE SKIP LOCKED)
-		RETURNING id, restaurant_id, channel, to_phone, event, params, body, attempts`)
+		RETURNING id, restaurant_id, channel, to_phone, event, params, body, attempts, coalesce(button,''), coalesce(document,'')`)
 	if err != nil {
 		return err
 	}
@@ -496,7 +625,7 @@ func (s *Server) sendDue(ctx context.Context) error {
 	var jobs []job
 	for rows.Next() {
 		var j job
-		if err := rows.Scan(&j.id, &j.rid, &j.msg.Channel, &j.msg.To, &j.msg.Event, &j.msg.Params, &j.msg.Body, &j.attempts); err != nil {
+		if err := rows.Scan(&j.id, &j.rid, &j.msg.Channel, &j.msg.To, &j.msg.Event, &j.msg.Params, &j.msg.Body, &j.attempts, &j.msg.Button, &j.msg.Document); err != nil {
 			rows.Close()
 			return err
 		}
@@ -577,11 +706,43 @@ func (s *Server) deliver(ctx context.Context, m *messagingSettings, msg outMessa
 		}
 		return twilioSend(ctx, m.SMSAccount, secret, m.SMSSender, msg)
 	case "whatsapp":
+		if m.WAVia == "restrodine" {
+			p, err := s.platformWhatsApp(ctx)
+			if err != nil {
+				return "", err
+			}
+			token, _ := s.open(p.token)
+			if !p.Enabled || token == "" || p.PhoneNumberID == "" {
+				return "", providerErr{"Restrodine's WhatsApp number is switched off for now", false}
+			}
+			if strings.HasPrefix(msg.Event, "report_") && msg.Document != "" {
+				// For reports the outbox keeps the PDF's link in document and its file name in button.
+				msg.DocumentName, msg.Button = msg.Button, ""
+			}
+			if msg.Event == "bill_sent" && msg.Button != "" {
+				// The button's part is "<slug>/order/<guest token>"; the PDF is served by that token.
+				if i := strings.LastIndex(msg.Button, "/"); i >= 0 {
+					msg.Document = strings.TrimRight(s.Cfg.WebURL, "/") + "/api/public/orders/" + msg.Button[i+1:] + "/bill.pdf"
+					name := "bill"
+					if len(msg.Params) > 1 {
+						name = "Bill " + strings.NewReplacer("/", "-", "\\", "-").Replace(msg.Params[1])
+					}
+					msg.DocumentName = name + ".pdf"
+				}
+			}
+			return whatsappSend(ctx, p.PhoneNumberID, token, msgTemplate{Name: platformTemplateFor(msg.Event), Lang: platformLang}, msg)
+		}
 		token, err := s.open(m.waToken)
 		if err != nil || token == "" {
 			return "", providerErr{"the WhatsApp token can't be read. Enter it again under Messages", true}
 		}
-		return whatsappSend(ctx, m.WAPhoneID, token, m.WATemplates[msg.Event], msg)
+		key := msg.Event
+		if strings.HasPrefix(key, "report_") {
+			key = "report"
+			msg.Button = "" // the file name, for Restrodine's template
+		}
+		msg.Document = "" // their own templates have no PDF header
+		return whatsappSend(ctx, m.WAPhoneID, token, m.WATemplates[key], msg)
 	}
 	return "", providerErr{"unknown channel", true}
 }
@@ -633,8 +794,19 @@ func whatsappSend(ctx context.Context, phoneID, token string, tpl msgTemplate, m
 			params = append(params, map[string]string{"type": "text", "text": p})
 		}
 	}
+	components := []any{}
+	if msg.Document != "" {
+		components = append(components, map[string]any{"type": "header", "parameters": []any{map[string]any{"type": "document",
+			"document": map[string]string{"link": msg.Document, "filename": msg.DocumentName}}}})
+	}
+	if len(params) > 0 {
+		components = append(components, map[string]any{"type": "body", "parameters": params})
+	}
+	if msg.Button != "" {
+		components = append(components, map[string]any{"type": "button", "sub_type": "url", "index": "0", "parameters": []any{map[string]string{"type": "text", "text": msg.Button}}})
+	}
 	payload := map[string]any{"messaging_product": "whatsapp", "to": strings.TrimPrefix(msg.To, "+"), "type": "template",
-		"template": map[string]any{"name": tpl.Name, "language": map[string]string{"code": tpl.Lang}, "components": []any{map[string]any{"type": "body", "parameters": params}}}}
+		"template": map[string]any{"name": tpl.Name, "language": map[string]string{"code": tpl.Lang}, "components": components}}
 	body, _ := json.Marshal(payload)
 	req, _ := http.NewRequestWithContext(ctx, "POST", providerBase("RD_WHATSAPP_BASE", "https://graph.facebook.com")+"/v21.0/"+url.PathEscape(phoneID)+"/messages", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -645,9 +817,17 @@ func whatsappSend(ctx context.Context, phoneID, token string, tpl msgTemplate, m
 		} `json:"messages"`
 		Error struct {
 			Message string `json:"message"`
+			Details struct {
+				Details string `json:"details"`
+			} `json:"error_data"`
 		} `json:"error"`
 	}
-	if err := call(req, &out, func() string { return out.Error.Message }); err != nil {
+	if err := call(req, &out, func() string {
+		if out.Error.Details.Details != "" {
+			return out.Error.Message + ": " + out.Error.Details.Details
+		}
+		return out.Error.Message
+	}); err != nil {
 		return "", err
 	}
 	if len(out.Messages) == 0 {

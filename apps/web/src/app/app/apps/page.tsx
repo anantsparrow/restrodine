@@ -13,7 +13,9 @@ const linkBtn = "inline-flex h-10 shrink-0 items-center justify-center gap-2 rou
 export default function AppsPage() {
   const { data: rel, error } = useApi<Release>("/public/desktop-app");
   const desktop = useDesktopStatus();
-  const update = desktop && rel && newerVersion(rel.version, desktop.version);
+  // Only the Windows app compares itself with the Windows download.
+  const windows = desktop && desktop.platform !== "android" ? desktop : null;
+  const update = windows && rel && newerVersion(rel.version, windows.version);
 
   return (
     <div>
@@ -40,12 +42,12 @@ export default function AppsPage() {
               )}
             </div>
           </div>
-          {desktop && (
+          {windows && (
             <div className="border-t border-line px-5 py-3 text-sm">
               {update ? (
-                <span className="flex flex-wrap items-center gap-2"><Badge tone="warn">Update</Badge>This computer has version {desktop.version}. Download version {rel!.version} above and run it; nothing on this computer is lost.</span>
+                <span className="flex flex-wrap items-center gap-2"><Badge tone="warn">Update</Badge>This computer has version {windows.version}. Download version {rel!.version} above and run it; nothing on this computer is lost.</span>
               ) : (
-                <span className="flex items-center gap-2 text-muted"><Badge tone="ok">Up to date</Badge>This computer is running version {desktop.version}.</span>
+                <span className="flex items-center gap-2 text-muted"><Badge tone="ok">Up to date</Badge>This computer is running version {windows.version}.</span>
               )}
             </div>
           )}

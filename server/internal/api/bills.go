@@ -32,16 +32,25 @@ type billingSettings struct {
 	BillFooter           string   `json:"billFooter"`
 	RequireRegister      bool     `json:"requireRegister"`
 	UpiID                string   `json:"upiId"`
-	PayAtTable           bool     `json:"payAtTable"` // bills carry a QR code to pay and rate on the guest's phone
+	PayAtTable           bool     `json:"payAtTable"` // guests can pay the bill from their phone (bill QR, WhatsApp link)
 	AutoClose            bool     `json:"autoClose"`  // a table order paid in full online is closed
 	PrintLogo            bool     `json:"printLogo"`  // the restaurant's logo tops the printed bill
+	BillQR               string   `json:"billQr"`     // none, order (pay and rate), review (Google), menu, upi, custom
+	BillQRLabel          string   `json:"billQrLabel"`
+	BillQRURL            string   `json:"billQrUrl"`
+	ShowCashier          bool     `json:"showCashier"`
+	ShowGuest            bool     `json:"showGuest"`
+	ShowTaxBase          bool     `json:"showTaxBase"`
+	ShowSAC              bool     `json:"showSac"`
 }
 
 func loadBillingSettings(ctx context.Context, q dbtx, restaurantID string) (*billingSettings, error) {
 	b := &billingSettings{}
-	err := q.QueryRow(ctx, `SELECT prices_include_tax, service_charge_bp, service_charge_types, service_charge_taxable, round_total, bill_prefix, fy_start_month, bill_header, bill_footer, require_register, coalesce(upi_id,''), pay_at_table, auto_close, print_logo
+	err := q.QueryRow(ctx, `SELECT prices_include_tax, service_charge_bp, service_charge_types, service_charge_taxable, round_total, bill_prefix, fy_start_month, bill_header, bill_footer, require_register, coalesce(upi_id,''), pay_at_table, auto_close, print_logo,
+			bill_qr, bill_qr_label, bill_qr_url, bill_show_cashier, bill_show_guest, bill_show_tax_base, bill_show_sac
 		FROM billing_settings WHERE restaurant_id=$1`, restaurantID).
-		Scan(&b.PricesIncludeTax, &b.ServiceChargeBp, &b.ServiceChargeTypes, &b.ServiceChargeTaxable, &b.RoundTotal, &b.BillPrefix, &b.FYStartMonth, &b.BillHeader, &b.BillFooter, &b.RequireRegister, &b.UpiID, &b.PayAtTable, &b.AutoClose, &b.PrintLogo)
+		Scan(&b.PricesIncludeTax, &b.ServiceChargeBp, &b.ServiceChargeTypes, &b.ServiceChargeTaxable, &b.RoundTotal, &b.BillPrefix, &b.FYStartMonth, &b.BillHeader, &b.BillFooter, &b.RequireRegister, &b.UpiID, &b.PayAtTable, &b.AutoClose, &b.PrintLogo,
+			&b.BillQR, &b.BillQRLabel, &b.BillQRURL, &b.ShowCashier, &b.ShowGuest, &b.ShowTaxBase, &b.ShowSAC)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Every restaurant gets a row at signup; this only covers a race with a brand-new one.
 		if _, err := q.Exec(ctx, `SELECT rd_seed_billing($1)`, restaurantID); err != nil {
@@ -704,9 +713,16 @@ func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string)
 	}
 	gst := map[string]any{"gstin": gstin, "legalName": legal, "fssai": fssai, "scheme": scheme, "sac": nil, "stateCode": stateCode, "state": stateName,
 		"customerGstin": g.CustGSTIN, "customerCompany": g.CustCompany}
-	if re.Country == "IN" && gstin != nil {
+	if re.Country == "IN" && gstin != nil && bs.ShowSAC {
 		gst["sac"] = restaurantSAC
 	}
+	if !bs.ShowCashier {
+		o.Cashier = nil
+	}
+	if !bs.ShowGuest && o.Type != "delivery" { // a delivery bill always names who it goes to
+		o.Customer, o.Phone = nil, nil
+	}
+	qrURL, qrLabel := s.billQR(ctx, restaurantID, orderID, bs, o.Status, bill.Balance, re.Name)
 	restaurant := map[string]any{"name": re.Name, "branch": re.Branch, "address": address, "phone": phone, "taxId": gstin, "country": re.Country, "timezone": re.Timezone}
 	// logo is the media file name for the thermal printer; the browser bill uses logoUrl. Both empty when the
 	// owner turned the logo off for bills or has none.
@@ -723,7 +739,7 @@ func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string)
 		"order": map[string]any{"number": o.Number, "type": o.Type, "status": o.Status, "table": o.Table, "customerName": o.Customer, "customerPhone": o.Phone, "cashier": o.Cashier, "createdAt": o.CreatedAt,
 			"deliveryAddress": o.Address, "deliveryLandmark": o.Landmark, "driver": o.Driver},
 		"items": items, "bill": bill, "currency": re.Currency,
-		"header": bs.BillHeader, "footer": bs.BillFooter, "payUrl": s.payLink(ctx, restaurantID, orderID, bs, o.Status),
+		"header": bs.BillHeader, "footer": bs.BillFooter, "payUrl": qrURL, "qrLabel": qrLabel, "taxBase": bs.ShowTaxBase,
 	}, nil
 }
 
@@ -1248,7 +1264,7 @@ func (s *Server) guestQuote(w http.ResponseWriter, r *http.Request) error {
 		for _, l := range bl {
 			items += l.Gross
 		}
-		if _, d, cerr := s.findCoupon(ctx, g.RestaurantID, code, items, true); cerr != nil {
+		if _, d, cerr := s.findCoupon(ctx, s.DB, g.RestaurantID, code, items, true); cerr != nil {
 			coupon = map[string]any{"ok": false, "message": errMessage(cerr)}
 		} else {
 			off = d

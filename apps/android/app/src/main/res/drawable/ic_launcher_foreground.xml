@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Restrodine mark (apps/web/src/app/icon.svg), centred in the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="1.1" android:scaleY="1.1" android:translateX="17.7" android:translateY="18.8">
+        <path android:pathData="M11,32 a19,19 0 1,0 38,0 a19,19 0 1,0 -38,0" android:strokeColor="#FFFFFF" android:strokeWidth="3" />
+        <path android:pathData="M19,32 a11,11 0 1,0 22,0 a11,11 0 1,0 -22,0" android:fillColor="#FFFFFF" />
+        <path android:pathData="M41,32 h9 a5,5 0 0,1 0,10 h-3" android:strokeColor="#FFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round" />
+        <path android:pathData="M26,30 c2,-3 6,-3 8,0" android:strokeColor="#3B3A8F" android:strokeWidth="2.2" android:strokeLineCap="round" />
+    </group>
+</vector>

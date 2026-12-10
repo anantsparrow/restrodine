@@ -1,0 +1,12 @@
+stage/
+app/libnode/
+app/src/main/jniLibs/
+app/src/main/assets/
+app/build/
+app/.cxx/
+build/
+.gradle/
+local.properties
+runtime/node_modules/
+*.keystore
+*.jks

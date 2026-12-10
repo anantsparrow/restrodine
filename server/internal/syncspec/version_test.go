@@ -13,6 +13,7 @@ import (
 // Anything else needs Version bumped (and a new app release) instead.
 var absorbed = map[string]string{
 	"0031_standee_codes.sql users": "is_sales has a default and users only go down to the app; the app skips unknown keys.",
+	"0034_bill_options.sql billing_settings": "new columns with defaults; billing_settings only goes down to the app, which skips unknown keys (jsonb_populate_recordset).",
 }
 
 var alterRe = regexp.MustCompile(`(?is)\b(?:ALTER\s+TABLE|DROP\s+TABLE|TRUNCATE)\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?([a-z_]+)`)

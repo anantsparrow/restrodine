@@ -2,13 +2,10 @@ package api
 
 import (
 	"bytes"
-	"fmt"
 	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
-
-	"restrodine/server/internal/catalog"
 )
 
 // escpos builds a receipt for ESC/POS thermal printers (Epson, TVS, Posiflex, Xprinter and most others).
@@ -161,25 +158,16 @@ func asciiOnly(s string) string {
 	return b.String()
 }
 
-// printMoney formats minor units without a symbol (thermal printers rarely have one): 12345 -> "123.45".
-func printMoney(v int64, currency string) string {
-	d := catalog.Currencies[currency]
-	neg := v < 0
-	if neg {
-		v = -v
+func padRight(s string, w int) string {
+	if len(s) >= w {
+		return s
 	}
-	out := ""
-	if d == 0 {
-		out = fmt.Sprintf("%d", v)
-	} else {
-		p := int64(1)
-		for i := 0; i < d; i++ {
-			p *= 10
-		}
-		out = fmt.Sprintf("%d.%0*d", v/p, d, v%p)
+	return s + strings.Repeat(" ", w-len(s))
+}
+
+func padLeft(s string, w int) string {
+	if len(s) >= w {
+		return s
 	}
-	if neg {
-		return "-" + out
-	}
-	return out
+	return strings.Repeat(" ", w-len(s)) + s
 }

@@ -1,6 +1,6 @@
 "use client";
 import { AppShell, useMe, type NavGroup, type NavItem } from "@/components/app-shell";
-import { IconCard, IconChart, IconGear, IconLayers, IconLock, IconPrint, IconQr, IconStore } from "@/components/icons";
+import { IconCard, IconChart, IconGear, IconLayers, IconLock, IconMessage, IconPrint, IconQr, IconStore } from "@/components/icons";
 import { Empty, Skeleton } from "@/components/ui";
 
 const GROUPS: NavGroup[] = [
@@ -13,6 +13,7 @@ const GROUPS: NavGroup[] = [
       { href: "/admin/standee-orders", label: "Standee orders", Icon: IconPrint },
       { href: "/admin/plans", label: "Plans", Icon: IconLayers },
       { href: "/admin/payments", label: "Payments", Icon: IconCard },
+      { href: "/admin/whatsapp", label: "WhatsApp", Icon: IconMessage },
     ],
   },
 ];

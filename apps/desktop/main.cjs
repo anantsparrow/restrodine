@@ -171,6 +171,8 @@ async function startEdge() {
     DATABASE_URL: `postgres://restrodine@127.0.0.1:${ports.pg}/postgres?sslmode=disable`,
     API_ADDR: `127.0.0.1:${ports.edge}`,
     RD_CLOUD_URL: CLOUD_API,
+    // Links on bills (QR codes, guest pages) always point at the website, never at this computer.
+    WEB_URL: CLOUD,
     RD_LOCAL_API: `${ORIGIN}/api`,
     RD_EDGE_KEY: EDGE_KEY,
     RD_APP_VERSION: VERSION,

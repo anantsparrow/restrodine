@@ -79,9 +79,11 @@ func (c *couponRow) usable(subtotal int64, alreadyOn bool) error {
 }
 
 // findCoupon checks a typed code and returns its id and saving on food worth subtotal.
-func (s *Server) findCoupon(ctx context.Context, restaurantID, code string, subtotal int64, guest bool) (string, int64, error) {
+// q is the open transaction when there is one: the Android app has a single database session, so a second
+// connection would wait on the transaction forever.
+func (s *Server) findCoupon(ctx context.Context, q dbtx, restaurantID, code string, subtotal int64, guest bool) (string, int64, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
-	c, err := scanCoupon(s.DB.QueryRow(ctx, `SELECT `+couponCols+` FROM coupons c JOIN restaurants re ON re.id=c.restaurant_id WHERE c.restaurant_id=$1 AND c.code=$2`, restaurantID, code))
+	c, err := scanCoupon(q.QueryRow(ctx, `SELECT `+couponCols+` FROM coupons c JOIN restaurants re ON re.id=c.restaurant_id WHERE c.restaurant_id=$1 AND c.code=$2`, restaurantID, code))
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && guest && !c.Guests) {
 		return "", 0, invalid("coupon", "That coupon code isn't valid here.")
 	}
@@ -259,7 +261,7 @@ func (s *Server) setOrderCoupon(w http.ResponseWriter, r *http.Request) error {
 	}
 	var couponID *string
 	if strings.TrimSpace(b.Code) != "" {
-		cid, _, err := s.findCoupon(ctx, t.RestaurantID, b.Code, subtotal, false)
+		cid, _, err := s.findCoupon(ctx, tx, t.RestaurantID, b.Code, subtotal, false)
 		if err != nil {
 			return err
 		}

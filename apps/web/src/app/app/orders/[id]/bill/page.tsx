@@ -14,7 +14,7 @@ interface BillDoc {
   restaurant: { name: string; branch: string; address: string | null; phone: string | null; taxId: string | null; country: string; timezone: string; logoUrl?: string | null };
   order: { number: number; type: string; status: string; table: string | null; customerName: string | null; customerPhone: string | null; cashier: string | null; createdAt: string;
     deliveryAddress?: string | null; deliveryLandmark?: string | null; driver?: string | null };
-  items: Line[]; bill: Bill; currency: string; header: string; footer: string; payUrl?: string;
+  items: Line[]; bill: Bill; currency: string; header: string; footer: string; payUrl?: string; qrLabel?: string; taxBase?: boolean;
   docType: string; duplicate: boolean;
   gst: { gstin: string | null; legalName: string | null; fssai: string | null; scheme: string; sac: string | null; stateCode: string; state: string; customerGstin: string | null; customerCompany: string | null };
 }
@@ -103,7 +103,7 @@ export default function BillPrint() {
           {b.serviceCharge > 0 && <Row k={`Service charge ${pct(b.serviceBp)}`} v={m(b.serviceCharge)} />}
           {(b.deliveryFee ?? 0) > 0 && <Row k="Delivery" v={m(b.deliveryFee!)} />}
           {(b.packaging ?? 0) > 0 && <Row k="Packaging" v={m(b.packaging!)} />}
-          {b.taxes.map((t) => <Row key={t.name + t.rateBp} k={`${t.name} ${pct(t.rateBp)}${b.taxInclusive ? " incl." : ""} on ${m(t.base)}`} v={m(t.amount)} />)}
+          {b.taxes.map((t) => <Row key={t.name + t.rateBp} k={`${t.name} ${pct(t.rateBp)}${b.taxInclusive ? " incl." : ""}${doc.taxBase === false ? "" : ` on ${m(t.base)}`}`} v={m(t.amount)} />)}
           {b.rounding !== 0 && <Row k="Round off" v={m(b.rounding)} />}
         </dl>
         <div className={dash} />
@@ -115,14 +115,17 @@ export default function BillPrint() {
               <p key={p.id} className="flex justify-between"><span>{p.kind === "refund" ? "Refund " : "Paid "}{METHOD[p.method] ?? p.method}</span><span>{m(p.amount)}</span></p>
             ))}
             {b.payments.filter((p) => !p.voided && p.method === "cash" && p.tendered && p.tendered > p.amount).map((p) => (
-              <p key={`c${p.id}`} className="flex justify-between"><span>Cash given / change</span><span>{m(p.tendered!)} / {m(p.tendered! - p.amount)}</span></p>
+              <div key={`c${p.id}`}>
+                <p className="flex justify-between"><span>Cash given</span><span>{m(p.tendered!)}</span></p>
+                <p className="flex justify-between"><span>Change</span><span>{m(p.tendered! - p.amount)}</span></p>
+              </div>
             ))}
             {b.balance > 0 && <p className="flex justify-between font-bold"><span>Balance due</span><span>{m(b.balance)}</span></p>}
           </>
         )}
         {doc.payUrl && (
           <div className="mt-3 flex flex-col items-center gap-1 border-t border-dashed border-black/40 pt-3">
-            <p className="font-bold">{b.balance > 0 ? "Scan to pay and rate us" : "Scan to rate your visit"}</p>
+            {doc.qrLabel && <p className="font-bold">{doc.qrLabel}</p>}
             <QR text={doc.payUrl} size={112} />
           </div>
         )}

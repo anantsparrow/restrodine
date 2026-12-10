@@ -172,6 +172,9 @@ function OrderStatus() {
           {o.bill ? <BillSummary bill={o.bill} currency={o.currency} compact /> : (
             <div className="flex items-center justify-between"><span className="text-sm text-muted">Total</span><span className="text-base font-semibold text-heading tabular-nums">{money(o.total, o.currency)}</span></div>
           )}
+          {o.bill?.billNo && (
+            <a href={`/api/public/orders/${token}/bill.pdf`} target="_blank" rel="noopener" className="mt-2 inline-block text-[13px] font-medium text-brand hover:underline">Download bill (PDF)</a>
+          )}
         </div>
         <div className="border-t border-line px-4 py-3">
           {o.paymentStatus === "paid" ? (

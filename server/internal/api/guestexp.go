@@ -19,10 +19,75 @@ import (
 
 // payLink is the guest's page for an order: they see the bill, pay it online or by UPI, and rate the visit.
 // Printed on the bill as a QR code. "" when the restaurant has it off.
-func (s *Server) payLink(ctx context.Context, restaurantID, orderID string, bs *billingSettings, status string) string {
-	if !bs.PayAtTable || status == "cancelled" {
+// billQR is the QR code at the bottom of the bill and the words above it, as the restaurant chose them.
+// "" when there is none (switched off, or nothing to point at, like a UPI QR on a paid bill).
+func (s *Server) billQR(ctx context.Context, restaurantID, orderID string, bs *billingSettings, status string, balance int64, name string) (string, string) {
+	label := func(def string) string {
+		if l := strings.TrimSpace(bs.BillQRLabel); l != "" {
+			return l
+		}
+		return def
+	}
+	if status == "cancelled" {
+		return "", ""
+	}
+	switch bs.BillQR {
+	case "order":
+		u := s.payLink(ctx, restaurantID, orderID)
+		switch {
+		case u == "":
+			return "", ""
+		case balance > 0 && bs.PayAtTable:
+			return u, label("Scan to pay and rate us")
+		case balance > 0:
+			return u, label("Scan to see your bill and rate us")
+		}
+		return u, label("Scan to rate your visit")
+	case "review":
+		var google *string
+		_ = s.DB.QueryRow(ctx, `SELECT google_review_url FROM feedback_settings WHERE restaurant_id=$1`, restaurantID).Scan(&google)
+		if google == nil || *google == "" {
+			return "", ""
+		}
+		return *google, label("Scan to review us on Google")
+	case "menu":
+		if u := s.menuLink(ctx, restaurantID); u != "" {
+			return u, label("Scan to see our menu")
+		}
+	case "upi":
+		if balance > 0 && bs.UpiID != "" {
+			var billNo *string
+			_ = s.DB.QueryRow(ctx, `SELECT bill_no FROM orders WHERE id::text=$1`, orderID).Scan(&billNo)
+			note := "Bill"
+			if billNo != nil {
+				note += " " + *billNo
+			}
+			return upiLink(bs.UpiID, name, balance, note), label("Scan to pay by UPI")
+		}
+	case "custom":
+		if bs.BillQRURL != "" {
+			return bs.BillQRURL, label("Scan me")
+		}
+	}
+	return "", ""
+}
+
+// menuLink is the restaurant's digital menu: its own domain when it has one.
+func (s *Server) menuLink(ctx context.Context, restaurantID string) string {
+	var slug string
+	var host *string
+	if err := s.DB.QueryRow(ctx, `SELECT re.slug, (SELECT d.hostname FROM custom_domains d WHERE d.restaurant_id=re.id AND d.verified_at IS NOT NULL ORDER BY d.verified_at LIMIT 1)
+		FROM restaurants re WHERE re.id=$1`, restaurantID).Scan(&slug, &host); err != nil {
 		return ""
 	}
+	if host != nil {
+		return "https://" + *host + "/"
+	}
+	return s.Cfg.WebURL + "/r/" + slug
+}
+
+// payLink is the guest's own page for an order: the bill, paying it, rating the visit.
+func (s *Server) payLink(ctx context.Context, restaurantID, orderID string) string {
 	var token, slug string
 	var host *string
 	if err := s.DB.QueryRow(ctx, `SELECT o.guest_token, re.slug, (SELECT d.hostname FROM custom_domains d WHERE d.restaurant_id=re.id AND d.verified_at IS NOT NULL ORDER BY d.verified_at LIMIT 1)

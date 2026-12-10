@@ -1,0 +1,69 @@
+# Builds the Android app (APK). Run it from the Actions tab, or push a tag like android-v0.1.0.
+# Signing: the release key lives in the repository secrets ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Phones only take an update signed with the same key, so the
+# key must never change (a copy is kept off GitHub too).
+name: Android
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "Version name, e.g. 0.1.0", required: true, default: "0.1.0" }
+      code: { description: "Version code (whole number, higher every release)", required: true, default: "1" }
+  push:
+    tags: ["android-v*"]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RD_ANDROID_VERSION: ${{ inputs.version || github.ref_name }}
+      RD_ANDROID_VERSION_CODE: ${{ inputs.code || github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: apps/web/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm, cache-dependency-path: apps/web/pnpm-lock.yaml }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.11.1" }
+
+      - name: Version name without the tag prefix
+        run: echo "RD_ANDROID_VERSION=${RD_ANDROID_VERSION#android-v}" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+        working-directory: apps/web
+      - name: Stage (Node for Android, engine, screens, runtime)
+        run: node apps/android/scripts/stage.mjs
+
+      - name: Signing key
+        env: { KS: "${{ secrets.ANDROID_KEYSTORE_B64 }}" }
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "RD_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No release key in secrets: this APK is signed with a throwaway key and can't update an installed app."
+          fi
+      - name: Build APK
+        working-directory: apps/android
+        env:
+          RD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+      - name: Name and checksum
+        run: |
+          f="restrodine-${RD_ANDROID_VERSION}.apk"
+          cp apps/android/app/build/outputs/apk/release/app-release.apk "$f"
+          sha256sum "$f" | tee "$f.sha256"
+          ls -la "$f"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: restrodine-android-${{ env.RD_ANDROID_VERSION }}
+          path: restrodine-*.apk*
+          retention-days: 30

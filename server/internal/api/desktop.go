@@ -129,7 +129,12 @@ func (s *Server) agentFound(w http.ResponseWriter, r *http.Request, a agentCtx) 
 		}
 		p := printerIn{Address: strings.TrimSpace(f.Address), AgentID: &a.ID}
 		kind := "network"
-		if strings.HasPrefix(p.Address, "windows:") {
+		if addr, k, ok := deviceAddress(p.Address); ok {
+			if addr == "" {
+				continue
+			}
+			p.Address, kind = addr, k
+		} else if strings.HasPrefix(p.Address, "windows:") {
 			kind = "windows"
 			if n := strings.TrimPrefix(p.Address, "windows:"); n == "" || len(n) > 200 || strings.ContainsAny(n, "\x00\r\n") {
 				continue
@@ -162,10 +167,15 @@ func (s *Server) agentFound(w http.ResponseWriter, r *http.Request, a agentCtx) 
 		if name == "" {
 			name = "Receipt printer"
 		}
+		// Most Bluetooth printers are 58 mm (32 characters a line); the name usually says so.
+		width := 48
+		if strings.Contains(pick.Name, "58") || (pick.Kind == "bluetooth" && !strings.Contains(pick.Name, "80")) {
+			width = 32
+		}
 		tag, err := s.DB.Exec(ctx, `WITH mark AS (UPDATE print_agents SET auto_added=true WHERE id=$3 AND NOT auto_added RETURNING id)
 			INSERT INTO printers (restaurant_id, branch_id, agent_id, name, role, address, width, auto_kot, auto_bill, open_drawer, copies)
-			SELECT $1, $2, $3, $4, 'receipt', $5, 48, false, false, true, 1 FROM mark
-			WHERE NOT EXISTS (SELECT 1 FROM printers WHERE restaurant_id=$1 AND branch_id=$2)`, a.RestaurantID, a.BranchID, a.ID, truncate(name, 60), pick.Address)
+			SELECT $1, $2, $3, $4, 'receipt', $5, $6, false, false, true, 1 FROM mark
+			WHERE NOT EXISTS (SELECT 1 FROM printers WHERE restaurant_id=$1 AND branch_id=$2)`, a.RestaurantID, a.BranchID, a.ID, truncate(name, 60), pick.Address, width)
 		if err != nil {
 			return err
 		}

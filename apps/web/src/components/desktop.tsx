@@ -20,7 +20,9 @@ export interface DesktopStatus {
   updateNeeded: boolean;
   setupNote: string;
   printError: string;
-  printers: { address: string; name: string; kind: "windows" | "network" }[];
+  printers: { address: string; name: string; kind: "windows" | "network" | "bluetooth" | "usb" }[];
+  /** "android" in the Android app; the Windows app leaves it out. */
+  platform?: string;
 }
 
 interface DesktopBridge {
@@ -80,10 +82,11 @@ function ago(iso: string | null) {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** The connection pill in the header, with the sync panel. Renders nothing outside the Windows app. */
+/** The connection pill in the header, with the sync panel. Renders nothing outside the Windows and Android apps. */
 export function DesktopSync() {
   const s = useDesktopStatus();
-  const latest = useLatestVersion(!!s && s.mode === "cloud");
+  // The version check is for the Windows app; the Android app is updated separately.
+  const latest = useLatestVersion(!!s && s.mode === "cloud" && s.platform !== "android");
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [, tick] = useState(0);
@@ -99,6 +102,8 @@ export function DesktopSync() {
   }, [open]);
   if (!s) return null;
 
+  const here = s.platform === "android" ? "this phone" : "this computer";
+  const Here = here[0].toUpperCase() + here.slice(1);
   const offline = s.mode === "edge" || s.mode === "down";
   const sending = !offline && s.pending > 0;
   const preparing = s.registered && !s.ready;
@@ -108,12 +113,12 @@ export function DesktopSync() {
     : sending ? `Sending ${s.pending}…` : preparing ? "Getting ready for offline…" : s.syncing ? "Syncing…" : s.registered ? "Online · ready offline" : "Offline not set up";
 
   let summary: string;
-  if (s.mode === "down") summary = "No internet, and this computer has no offline copy yet. Connect once and sign in to set it up.";
+  if (s.mode === "down") summary = `No internet, and ${here} has no offline copy yet. Connect once and sign in to set it up.`;
   else if (offline) summary = "Working offline. Bills, kitchen tickets and the cash register work as usual and go online when the internet is back. Menu, staff and settings can be viewed but not changed.";
-  else if (!s.registered) summary = s.setupNote || "This computer works online only for now. It sets itself up for offline billing a few seconds after the owner or a manager signs in here.";
-  else if (preparing) summary = "Downloading the menu, tables, staff and recent orders to this computer. Billing works online meanwhile; offline billing is ready when this finishes.";
+  else if (!s.registered) summary = s.setupNote || `${Here} works online only for now. It sets itself up for offline billing a few seconds after the owner or a manager signs in here.`;
+  else if (preparing) summary = `Downloading the menu, tables, staff and recent orders to ${here}. Billing works online meanwhile; offline billing is ready when this finishes.`;
   else if (sending) summary = "The internet is back. Sending the work done offline; screens switch back to online when it's done.";
-  else summary = "Online. This computer keeps a copy of the restaurant, so billing carries on if the internet drops.";
+  else summary = `Online. ${Here} keeps a copy of the restaurant, so billing carries on if the internet drops.`;
 
   async function sync() {
     setBusy(true);
@@ -135,15 +140,15 @@ export function DesktopSync() {
           )}
           {s.updateNeeded && <p className="mt-2 text-bad">Restrodine was updated online. <Link href="/app/apps" className="font-medium underline" onClick={() => setOpen(false)}>Install the new version</Link> of this app to keep syncing. Nothing made offline is lost.</p>}
           <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
-            {s.registered && <><dt className="text-muted">This computer</dt><dd className="text-heading">{s.deviceCode}{s.restaurantName ? ` · ${s.restaurantName}` : ""}</dd></>}
+            {s.registered && <><dt className="text-muted">{Here}</dt><dd className="text-heading">{s.deviceCode}{s.restaurantName ? ` · ${s.restaurantName}` : ""}</dd></>}
             {s.registered && <><dt className="text-muted">Last synced</dt><dd className="text-heading">{ago(s.lastSyncAt)}</dd></>}
             {s.registered && <><dt className="text-muted">Waiting to send</dt><dd className="text-heading">{s.pending === 0 ? "Nothing" : plural(s.pending, "change", "changes")}</dd></>}
-            {s.registered && <><dt className="text-muted">Printing</dt><dd className={s.printError ? "text-bad" : "text-heading"}>{s.printError || "Ready on this computer"}</dd></>}
+            {s.registered && <><dt className="text-muted">Printing</dt><dd className={s.printError ? "text-bad" : "text-heading"}>{s.printError || `Ready on ${here}`}</dd></>}
             <dt className="text-muted">App version</dt><dd className="text-heading">{s.version}</dd>
           </dl>
           {s.failed.length > 0 && (
             <div className="mt-3 rounded-md bg-bad-soft px-3 py-2 text-[13px] text-bad">
-              <p className="font-medium">Couldn&apos;t send {plural(s.failed.length, "item", "items")}. They stay on this computer and are tried again.</p>
+              <p className="font-medium">Couldn&apos;t send {plural(s.failed.length, "item", "items")}. They stay on {here} and are tried again.</p>
               <ul className="mt-1 space-y-1">
                 {s.failed.map((f) => <li key={f.kind + f.id}><span className="font-medium">{f.label}:</span> {f.error}</li>)}
               </ul>

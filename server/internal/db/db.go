@@ -5,7 +5,9 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"io/fs"
+	"os"
 	"sort"
 	"strings"
 
@@ -26,6 +28,13 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("DATABASE_URL: %w", err)
 	}
 	cfg.MaxConns = 20
+	if os.Getenv("RD_PGLITE") == "1" {
+		// The Android app's database (PGlite) is one Postgres session shared by every connection (see
+		// apps/android/runtime/db.mjs). Named prepared statements would clash between connections there:
+		// use unnamed ones, with each statement's parameter types looked up once per connection.
+		cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
+		cfg.MaxConns = 8
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
