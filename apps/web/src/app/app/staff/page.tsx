@@ -7,7 +7,7 @@ import { Badge, Banner, Button, Card, Dialog, Field, Input, Menu, PageHeader, Se
 import { api, useApi, useFormError } from "@/lib/client";
 import { ago, date } from "@/lib/format";
 
-interface Member { userId: string; name: string; email: string; roleId: string; role: string; isOwner: boolean; branchIds: string[] | null; disabled: boolean; joinedAt: string; lastLoginAt: string | null; isYou: boolean; hasPin?: boolean }
+interface Member { userId: string; name: string; email: string; phone?: string; phoneLogin?: boolean; roleId: string; role: string; isOwner: boolean; branchIds: string[] | null; disabled: boolean; joinedAt: string; lastLoginAt: string | null; isYou: boolean; hasPin?: boolean }
 interface Invite { id: string; name: string; email: string; role: string; expiresAt: string; expired: boolean }
 interface StaffData { members: Member[]; invites: Invite[]; limit: number | null; mailLive: boolean }
 interface Role { id: string; name: string; isOwner: boolean }
@@ -21,6 +21,8 @@ export default function StaffPage() {
   const toast = useToast();
   const [inviting, setInviting] = useState<{ name: string; email: string; roleId?: string } | null>(null);
   const [editing, setEditing] = useState<Member | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [resetting, setResetting] = useState<Member | null>(null);
 
   const assignable = (roles.data?.roles ?? []).filter((r) => !r.isOwner);
   const branchList = branches.data?.branches ?? [];
@@ -63,7 +65,12 @@ export default function StaffPage() {
       <PageHeader
         title="Staff"
         description={data ? `${used}${data.limit != null ? ` of ${data.limit}` : ""} staff accounts in use` : "Everyone who can sign in to this restaurant."}
-        actions={<Button variant="primary" disabled={full} title={full ? "Your plan's staff limit is reached" : undefined} onClick={() => setInviting({ name: "", email: "" })}><IconPlus />Invite staff</Button>}
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={full} title={full ? "Your plan's staff limit is reached" : undefined} onClick={() => setInviting({ name: "", email: "" })}>Invite by email</Button>
+            <Button variant="primary" disabled={full} title={full ? "Your plan's staff limit is reached" : "For staff without email: you set their mobile number and password"} onClick={() => setCreating(true)}><IconPlus />Add staff</Button>
+          </div>
+        }
       />
       {full && <div className="mb-6"><Banner tone="warn">You&apos;ve reached your plan&apos;s limit of {data?.limit} staff accounts. Upgrade the plan or remove someone to invite more.</Banner></div>}
 
@@ -76,7 +83,7 @@ export default function StaffPage() {
                 <tr key={m.userId}>
                   <td>
                     <div className="font-medium text-heading">{m.name}{m.isYou && <span className="ml-1.5 font-normal text-muted">(you)</span>}</div>
-                    <div className="text-[13px] text-muted">{m.email}</div>
+                    <div className="text-[13px] text-muted">{m.email || m.phone}</div>
                   </td>
                   <td><span className="flex items-center gap-2">{m.role}{m.disabled && <Badge tone="bad">Disabled</Badge>}</span></td>
                   <td className="text-muted">{branchName(m.branchIds)}</td>
@@ -84,7 +91,7 @@ export default function StaffPage() {
                   <td className="text-muted">{ago(m.lastLoginAt)}</td>
                   <td className="r">
                     {!m.isOwner && !m.isYou && (
-                      <Menu items={[{ label: "Edit access", onSelect: () => setEditing(m) }, ...(m.hasPin ? [{ label: "Clear PIN", onSelect: () => void clearPin(m) }] : []), { label: "Remove", danger: true, onSelect: () => void remove(m) }]} />
+                      <Menu items={[{ label: "Edit access", onSelect: () => setEditing(m) }, ...(m.phoneLogin ? [{ label: "Set new password", onSelect: () => setResetting(m) }] : []), ...(m.hasPin ? [{ label: "Clear PIN", onSelect: () => void clearPin(m) }] : []), { label: "Remove", danger: true, onSelect: () => void remove(m) }]} />
                     )}
                   </td>
                 </tr>
@@ -124,6 +131,10 @@ export default function StaffPage() {
       {inviting && (
         <InviteDialog initial={inviting} roles={assignable} branches={branchList} mailLive={!!data?.mailLive} onClose={() => setInviting(null)} onDone={() => void reload()} />
       )}
+      {creating && (
+        <AddStaffDialog roles={assignable} branches={branchList} onClose={() => setCreating(false)} onDone={() => void reload()} />
+      )}
+      {resetting && <PasswordDialog member={resetting} onClose={() => setResetting(null)} />}
       {editing && (
         <EditDialog member={editing} roles={assignable} branches={branchList} onClose={() => setEditing(null)} onDone={() => { setEditing(null); void reload(); toast("Access updated"); }} />
       )}
@@ -190,6 +201,115 @@ function InviteDialog({ initial, roles, branches, mailLive, onClose, onDone }: {
           </Field>
           <BranchPicker branches={branches} value={branchIds} onChange={setBranchIds} />
         </form>
+      )}
+    </Dialog>
+  );
+}
+
+function newPassword() {
+  // Easy to read out loud and type on a phone: no 0/O or 1/l.
+  const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+  const a = new Uint32Array(8);
+  crypto.getRandomValues(a);
+  return Array.from(a, (n) => chars[n % chars.length]).join("");
+}
+
+/** For staff without email: the owner sets their mobile number and password and tells them. */
+function AddStaffDialog({ roles, branches, onClose, onDone }: { roles: Role[]; branches: Branch[]; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ name: "", phone: "", password: newPassword(), roleId: roles.find((r) => r.name === "Waiter")?.id ?? roles[0]?.id ?? "" });
+  const [branchIds, setBranchIds] = useState<string[]>([]);
+  const [made, setMade] = useState<{ phone: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const err = useFormError();
+  const site = typeof window === "undefined" ? "" : window.location.origin;
+  const role = roles.find((r) => r.id === f.roleId)?.name;
+  const note = made ? `Restrodine sign-in for ${f.name}\nOpen: ${site}${role === "Waiter" ? "/captain" : "/login"}\nMobile: ${made.phone}\nPassword: ${f.password}` : "";
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    err.clear();
+    try {
+      const res = await api<{ phone: string }>("/staff/accounts", { method: "POST", body: { ...f, branchIds } });
+      setMade(res);
+      onDone();
+    } catch (e) {
+      err.set(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onClose={onClose} title={made ? `${f.name} can sign in now` : "Add staff"} footer={made ? <Button variant="primary" onClick={onClose}>Done</Button> : <><Button onClick={onClose}>Cancel</Button><Button variant="primary" type="submit" form="add-staff-form" busy={busy}>Create sign-in</Button></>}>
+      {made ? (
+        <div className="space-y-4">
+          <p className="text-sm text-muted">Give these details to {f.name}. They can change the password later under Your account. If they forget it, set a new one here.</p>
+          <pre className="whitespace-pre-wrap rounded-md bg-subtle p-3 text-sm text-heading ring-1 ring-inset ring-line">{note}</pre>
+          <Button onClick={() => { void navigator.clipboard.writeText(note); toast("Copied. Paste it in WhatsApp or SMS."); }}>Copy details</Button>
+        </div>
+      ) : (
+        <form id="add-staff-form" onSubmit={submit} className="space-y-4">
+          {err.general && <Banner tone="bad">{err.general}</Banner>}
+          <p className="text-sm text-muted">No email needed. They sign in with their mobile number and the password you set.</p>
+          <Field id="sname" label="Name" error={err.field("name")}><Input id="sname" required autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field id="sphone" label="Mobile number" error={err.field("phone")}><Input id="sphone" type="tel" inputMode="tel" required placeholder="98765 43210" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+          <Field id="spass" label="Password" hint="At least 8 characters. We made one up; change it if you like." error={err.field("password")}>
+            <div className="flex gap-2">
+              <Input id="spass" required minLength={8} autoComplete="off" spellCheck={false} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+              <Button type="button" onClick={() => setF({ ...f, password: newPassword() })}>New</Button>
+            </div>
+          </Field>
+          <Field id="srole" label="Role" error={err.field("roleId")}>
+            <Select id="srole" value={f.roleId} onChange={(e) => setF({ ...f, roleId: e.target.value })}>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select>
+          </Field>
+          <BranchPicker branches={branches} value={branchIds} onChange={setBranchIds} />
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+function PasswordDialog({ member, onClose }: { member: Member; onClose: () => void }) {
+  const [password, setPassword] = useState(newPassword());
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const err = useFormError();
+  const note = `Restrodine sign-in for ${member.name}\nMobile: ${member.phone ?? ""}\nNew password: ${password}`;
+
+  async function save() {
+    setBusy(true);
+    err.clear();
+    try {
+      await api(`/staff/${member.userId}/password`, { method: "POST", body: { password } });
+      setDone(true);
+    } catch (e) {
+      err.set(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog open onClose={onClose} title={done ? "Password changed" : `New password for ${member.name}`} footer={done ? <Button variant="primary" onClick={onClose}>Done</Button> : <><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} onClick={save}>Set password</Button></>}>
+      {done ? (
+        <div className="space-y-4">
+          <p className="text-sm text-muted">{member.name} is signed out everywhere and signs in again with the new password.</p>
+          <pre className="whitespace-pre-wrap rounded-md bg-subtle p-3 text-sm text-heading ring-1 ring-inset ring-line">{note}</pre>
+          <Button onClick={() => { void navigator.clipboard.writeText(note); toast("Copied"); }}>Copy details</Button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {err.general && <Banner tone="bad">{err.general}</Banner>}
+          <Field id="npass" label="New password" hint="At least 8 characters." error={err.field("password")}>
+            <div className="flex gap-2">
+              <Input id="npass" autoComplete="off" spellCheck={false} value={password} onChange={(e) => setPassword(e.target.value)} />
+              <Button type="button" onClick={() => setPassword(newPassword())}>New</Button>
+            </div>
+          </Field>
+        </div>
       )}
     </Dialog>
   );

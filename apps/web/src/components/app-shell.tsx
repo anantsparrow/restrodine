@@ -194,7 +194,7 @@ function Workspace({ me, collapsed, name, sub, logoUrl }: { me: Me | null; colla
         <div className="nav-pop absolute left-3 top-[52px] z-40 w-[232px] rounded-lg bg-bg py-1.5 shadow-pop">
           <div className="border-b border-line px-3 pb-2 pt-1">
             <p className="truncate text-sm font-medium text-heading">{me?.user.name}</p>
-            <p className="truncate text-xs text-muted">{me?.user.email}</p>
+            <p className="truncate text-xs text-muted">{me?.user.email || me?.user.phone}</p>
           </div>
           {me && me.restaurants.length > 0 && (
             <div className="border-b border-line py-1">

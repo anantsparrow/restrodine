@@ -38,6 +38,7 @@ type User struct {
 	IsSales       bool   `json:"isSales"`
 	EmailVerified bool   `json:"emailVerified"`
 	TwoFactor     bool   `json:"twoFactor"`
+	Phone         string `json:"phone,omitempty"`
 }
 
 type session struct {
@@ -121,10 +122,10 @@ func (s *Server) requireUser(fn handler) handler {
 		var sess session
 		err = s.DB.QueryRow(r.Context(), `
 			SELECT s.id, s.restaurant_id, u.id, u.email, u.name, u.is_superadmin, u.is_sales,
-			       u.email_verified_at IS NOT NULL, u.totp_enabled_at IS NOT NULL
+			       u.email_verified_at IS NOT NULL, u.totp_enabled_at IS NOT NULL, coalesce(u.phone,'')
 			FROM sessions s JOIN users u ON u.id = s.user_id
 			WHERE s.id=$1 AND s.expires_at > now() AND u.disabled_at IS NULL`, sha256hex(c.Value)).
-			Scan(&sess.ID, &sess.RestaurantID, &u.ID, &u.Email, &u.Name, &u.IsSuperadmin, &u.IsSales, &u.EmailVerified, &u.TwoFactor)
+			Scan(&sess.ID, &sess.RestaurantID, &u.ID, &u.Email, &u.Name, &u.IsSuperadmin, &u.IsSales, &u.EmailVerified, &u.TwoFactor, &u.Phone)
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.clearCookie(w)
 			return Err(401, "unauthenticated", "Your session has ended. Sign in again.")
@@ -333,7 +334,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &b); err != nil {
 		return err
 	}
+	// Staff without email sign in with the phone number the owner gave them.
 	email := strings.ToLower(strings.TrimSpace(b.Email))
+	byPhone := email != "" && !strings.Contains(email, "@")
+	if byPhone {
+		email = strings.TrimLeft(nonDigit.ReplaceAllString(email, ""), "0")
+	}
 	if err := s.rateLimit("login:"+clientIP(r), 30, 15*time.Minute); err != nil {
 		return err
 	}
@@ -343,16 +349,25 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	var id, hash string
 	var disabled *time.Time
 	var twoFactor bool
-	err := s.DB.QueryRow(r.Context(), `SELECT id, password_hash, disabled_at, totp_enabled_at IS NOT NULL FROM users WHERE email=$1`, email).Scan(&id, &hash, &disabled, &twoFactor)
+	var err error
+	if byPhone {
+		// The full number with its country code, or the local number when only one account ends with it.
+		err = s.DB.QueryRow(r.Context(), `
+			SELECT id, password_hash, disabled_at, totp_enabled_at IS NOT NULL FROM users
+			WHERE length($1) >= 8 AND (phone = '+' || $1 OR (phone LIKE '%' || $1 AND (SELECT count(*) FROM users WHERE phone LIKE '%' || $1) = 1))
+			ORDER BY phone = '+' || $1 DESC LIMIT 1`, email).Scan(&id, &hash, &disabled, &twoFactor)
+	} else {
+		err = s.DB.QueryRow(r.Context(), `SELECT id, password_hash, disabled_at, totp_enabled_at IS NOT NULL FROM users WHERE email=$1`, email).Scan(&id, &hash, &disabled, &twoFactor)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		checkPassword(string(dummyHash), b.Password)
-		return Err(401, "invalid_credentials", "That email and password don't match.")
+		return Err(401, "invalid_credentials", "That sign-in and password don't match.")
 	}
 	if err != nil {
 		return err
 	}
 	if !checkPassword(hash, b.Password) {
-		return Err(401, "invalid_credentials", "That email and password don't match.")
+		return Err(401, "invalid_credentials", "That sign-in and password don't match.")
 	}
 	if disabled != nil {
 		return Err(403, "account_disabled", "This account is disabled. Contact support.")
@@ -384,7 +399,9 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 // me is the signed-in user, the restaurant they're working in, and every restaurant they can switch to.
 func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
 	u, sess := userOf(r), sessionOf(r)
-	out := map[string]any{"user": u, "restaurant": nil, "role": nil}
+	shown := *u
+	shown.Email = shownEmail(u.Email)
+	out := map[string]any{"user": &shown, "restaurant": nil, "role": nil}
 	rows, err := s.DB.Query(r.Context(), `
 		SELECT re.id, re.name, ro.name FROM memberships m
 		JOIN restaurants re ON re.id = m.restaurant_id JOIN roles ro ON ro.id = m.role_id

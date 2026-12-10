@@ -44,7 +44,7 @@ export interface Restaurant {
 }
 
 export interface Me {
-  user: { id: string; email: string; name: string; isSuperadmin: boolean; isSales?: boolean; emailVerified: boolean; twoFactor: boolean };
+  user: { id: string; email: string; name: string; isSuperadmin: boolean; isSales?: boolean; emailVerified: boolean; twoFactor: boolean; phone?: string };
   restaurant: Restaurant | null;
   role: { name: string; isOwner: boolean; permissions: string[]; maxDiscountBp?: number | null } | null;
   /** The member has a PIN for switching in on a shared till; till: this browser is a shared till. */

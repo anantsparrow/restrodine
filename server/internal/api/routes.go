@@ -87,6 +87,8 @@ func (s *Server) Routes() http.Handler {
 	h("POST /till/switch", s.tillSwitch)
 	h("POST /till/lock", s.tillLock)
 	tenant("POST /staff/invites", "staff.manage", "", s.createInvite)
+	tenant("POST /staff/accounts", "staff.manage", "", s.createStaffAccount)
+	tenant("POST /staff/{userId}/password", "staff.manage", "", s.setStaffPassword)
 	tenant("DELETE /staff/invites/{id}", "staff.manage", "", s.revokeInvite)
 	tenant("PATCH /staff/{userId}", "staff.manage", "", s.updateMember)
 	tenant("DELETE /staff/{userId}", "staff.manage", "", s.removeMember)

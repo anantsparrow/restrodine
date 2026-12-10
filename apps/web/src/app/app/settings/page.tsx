@@ -122,7 +122,7 @@ function ProfileForm() {
       <form onSubmit={save} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="pname" label="Name" error={err.field("name")}><Input id="pname" required value={name} onChange={(e) => setName(e.target.value)} /></Field>
-          <Field id="pemail" label="Email"><Input id="pemail" value={me?.user.email ?? ""} disabled /></Field>
+          {me?.user.email ? <Field id="pemail" label="Email"><Input id="pemail" value={me.user.email} disabled /></Field> : <Field id="pemail" label="Mobile number" hint="You sign in with this. Ask your manager to change it."><Input id="pemail" value={me?.user.phone ?? ""} disabled /></Field>}
         </div>
         <div className="flex justify-end"><Button type="submit" busy={busy}>Save</Button></div>
       </form>

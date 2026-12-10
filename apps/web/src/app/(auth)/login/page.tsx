@@ -25,7 +25,8 @@ function LoginForm() {
     const next = safeNext(params.get("next"));
     if (next) return router.replace(next);
     const me = await api<Me>("/me");
-    router.replace(me.restaurant ? "/app" : me.user.isSuperadmin ? "/admin" : "/app");
+    // A waiter goes straight to the captain app on their phone.
+    router.replace(me.restaurant ? (me.role?.name === "Waiter" ? "/captain" : "/app") : me.user.isSuperadmin ? "/admin" : "/app");
   }
 
   async function submitCode(e: React.FormEvent) {
@@ -77,8 +78,8 @@ function LoginForm() {
     <AuthCard title="Sign in" description="Welcome back." footer={<>New to Restrodine? <Link href="/signup" className="font-medium text-brand hover:underline">Create your restaurant</Link></>}>
       <form onSubmit={submit} className="space-y-4">
         {err.general && <Banner tone="bad">{err.general}</Banner>}
-        <Field id="email" label="Email">
-          <Input id="email" type="email" autoComplete="email" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Field id="email" label="Email or mobile number" hint="Staff without email: use the mobile number your manager set up.">
+          <Input id="email" type="text" inputMode="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         <Field id="password" label="Password">
           <Input id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
