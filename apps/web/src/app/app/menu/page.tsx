@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useMe, can } from "@/components/app-shell";
 import { IconClose, IconPlus } from "@/components/icons";
+import { LibraryPicker, NameSuggestions, libraryPhoto, type LibDish } from "@/components/dish-library";
 import { DietMark, ImagePicker, JainTag, PriceInput } from "@/components/menu-bits";
 import { useToast } from "@/components/toast";
 import { Badge, Banner, Button, Card, Dialog, Drawer, Empty, Field, Input, Menu, PageHeader, Segmented, Select, Skeleton, Switch, Textarea } from "@/components/ui";
@@ -103,6 +104,8 @@ export default function MenuPage() {
         actions={manage && (tab === "items" ? (
           <>
             {data?.ai && <Link href="/app/menu/import"><Button disabled={full}>Read menu with AI</Button></Link>}
+            {!!data?.library && <Link href="/app/menu/library"><Button disabled={full}>Add from library</Button></Link>}
+            {!!data?.library && cats.some((c) => c.items.some((i) => !i.image)) && <Link href="/app/menu/photos"><Button>Add photos</Button></Link>}
             <Button onClick={() => setEditingCat({ name: "" })}><IconPlus />Category</Button>
             <Button variant="primary" disabled={!current || full} title={full ? "Your plan's item limit is reached" : undefined} onClick={() => setEditingItem({ categoryId: current?.id, name: "", price: 0, variants: [], groupIds: [], allergens: [], isAvailable: true, isActive: true, diet: null, image: null, imageUrl: null, description: "" })}><IconPlus />Item</Button>
           </>
@@ -320,6 +323,21 @@ function ItemDrawer({ item, data, onClose, onSaved, onGroupsChanged }: { item: P
   const toast = useToast();
   const hasVariants = variants.length > 0;
   const [writing, setWriting] = useState(false);
+  const [suggest, setSuggest] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [libBusy, setLibBusy] = useState(false);
+  // A dish from the photo library fills in its name, food type and photo; the owner adds the price.
+  async function fromLibrary(d: LibDish, look?: "light" | "dark") {
+    setSuggest(false);
+    setName(d.name);
+    if (!diet) setDiet(d.veg ? "veg" : "non_veg");
+    if (image && !look) return; // keep a photo they already chose
+    setLibBusy(true);
+    try {
+      const r = await libraryPhoto(d.slug, look);
+      setImage({ name: r.image, url: r.imageUrl });
+    } catch (e) { toast((e as Error).message, "bad"); } finally { setLibBusy(false); }
+  }
   async function write() {
     setWriting(true);
     try {
@@ -371,10 +389,23 @@ function ItemDrawer({ item, data, onClose, onSaved, onGroupsChanged }: { item: P
 
   return (
     <>
+    {picking && <LibraryPicker initial={name} onClose={() => setPicking(false)} onPick={async (d, look) => { await fromLibrary(d, look); setPicking(false); }} />}
     <Drawer open onClose={onClose} title={item.id ? `Edit ${item.name}` : "New item"} width={560}>
       <form className="space-y-5 pb-20" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-        <ImagePicker url={image?.url ?? null} onChange={setImage} aspect="aspect-[16/9]" hint="A real photo of the dish sells it. JPG, PNG or WebP, up to 5 MB." />
-        <Field id="it-name" label="Name" error={err.field("name")}><Input id="it-name" autoFocus={!item.id} value={name} onChange={(e) => setName(e.target.value)} placeholder="Masala dosa" invalid={!!err.field("name")} /></Field>
+        <div>
+          <ImagePicker url={image?.url ?? null} onChange={setImage} aspect="aspect-[16/9]" hint="A real photo of the dish sells it. JPG, PNG or WebP, up to 5 MB." />
+          {!!data.library && (
+            <button type="button" disabled={libBusy} onClick={() => setPicking(true)} className="mt-1.5 text-[13px] font-medium text-brand disabled:text-faint">
+              {libBusy ? "Adding photo…" : image ? "Choose another from the photo library" : "Choose from the photo library"}
+            </button>
+          )}
+        </div>
+        <Field id="it-name" label="Name" hint={data.library && !item.id ? "Start typing: dishes from the photo library come with a photo." : undefined} error={err.field("name")}>
+          <div className="relative">
+            <Input id="it-name" autoFocus={!item.id} autoComplete="off" value={name} onChange={(e) => { setName(e.target.value); setSuggest(!item.id && !!data.library); }} onBlur={() => setTimeout(() => setSuggest(false), 150)} placeholder="Masala dosa" invalid={!!err.field("name")} />
+            <NameSuggestions query={name} open={suggest} onPick={(d) => void fromLibrary(d)} onClose={() => setSuggest(false)} />
+          </div>
+        </Field>
         <div>
           <Field id="it-desc" label="Description" hint="Optional. What's in it, how it's served." error={err.field("description")}><Textarea id="it-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
           {data.ai && (

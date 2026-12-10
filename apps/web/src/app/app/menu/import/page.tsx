@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
+import { LibraryPicker, thumbOf, type LibDish } from "@/components/dish-library";
 import { IconArrowLeft, IconClose, IconUpload } from "@/components/icons";
 import { useToast } from "@/components/toast";
 import { Badge, Banner, Button, Card, Input, PageHeader, Select, Skeleton, Switch, Textarea } from "@/components/ui";
@@ -12,9 +13,9 @@ import type { MenuData } from "@/lib/menu";
 /* The AI menu maker: photos or a PDF of the printed menu (or pasted text) become a draft that the owner
    checks line by line. Nothing is saved until they press Add. */
 
-interface DraftItem { key: string; on: boolean; name: string; description: string; price: string; diet: string; variants: { name: string; price: string }[]; written: boolean; exists: boolean }
+interface DraftItem { key: string; on: boolean; name: string; description: string; price: string; diet: string; variants: { name: string; price: string }[]; written: boolean; exists: boolean; photo: LibDish | null }
 interface DraftCat { key: string; name: string; items: DraftItem[] }
-interface ReadResult { categories: { name: string; items: { name: string; description: string; price: number; diet: string | null; variants: { name: string; price: number }[]; descriptionWritten: boolean }[] }[]; notes: string; currency: string; currencyMismatch: boolean }
+interface ReadResult { categories: { name: string; items: { name: string; description: string; price: number; diet: string | null; variants: { name: string; price: number }[]; descriptionWritten: boolean; photo: LibDish | null }[] }[]; notes: string; currency: string; currencyMismatch: boolean; look?: "light" | "dark" }
 interface Page { id: string; name: string; type: string; data: string; preview: string | null; size: number }
 
 const DIETS = [{ v: "", l: "Not set" }, { v: "veg", l: "Veg" }, { v: "non_veg", l: "Non-veg" }, { v: "egg", l: "Egg" }, { v: "vegan", l: "Vegan" }];
@@ -52,6 +53,8 @@ export default function MenuImport() {
   const [notes, setNotes] = useState<{ notes: string; mismatch: string | null }>({ notes: "", mismatch: null });
   const [saving, setSaving] = useState(false);
   const [drag, setDrag] = useState(false);
+  const [look, setLook] = useState<"light" | "dark">("light");
+  const [photoFor, setPhotoFor] = useState<{ ck: string; ik: string; name: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   if (!menu) return <div className="space-y-4"><Skeleton className="h-10 w-72" /><Skeleton className="h-80" /></div>;
@@ -98,10 +101,11 @@ export default function MenuImport() {
         key: key(), name: c.name,
         items: c.items.map((i) => {
           const exists = existing.get(c.name.toLowerCase())?.has(i.name.toLowerCase()) ?? false;
-          return { key: key(), on: !exists, exists, name: i.name, description: i.description, price: fromMinor(i.price, cur), diet: i.diet ?? "", written: i.descriptionWritten, variants: i.variants.map((v) => ({ name: v.name, price: fromMinor(v.price, cur) })) };
+          return { key: key(), on: !exists, exists, name: i.name, description: i.description, price: fromMinor(i.price, cur), diet: i.diet ?? "", written: i.descriptionWritten, photo: i.photo, variants: i.variants.map((v) => ({ name: v.name, price: fromMinor(v.price, cur) })) };
         }),
       })));
       setNotes({ notes: r.notes, mismatch: r.currencyMismatch ? r.currency : null });
+      if (r.look) setLook(r.look);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -127,12 +131,12 @@ export default function MenuImport() {
           name: c.name,
           items: c.items.filter((i) => i.on).map((i) => {
             const variants = i.variants.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), price: toMinor(v.price || "0", cur) ?? 0 }));
-            return { name: i.name, description: i.description, diet: i.diet || null, variants, price: variants.length ? Math.min(...variants.map((v) => v.price)) : toMinor(i.price || "0", cur) ?? 0 };
+            return { name: i.name, description: i.description, diet: i.diet || null, variants, photo: i.photo?.slug ?? "", look, price: variants.length ? Math.min(...variants.map((v) => v.price)) : toMinor(i.price || "0", cur) ?? 0 };
           }),
         })).filter((c) => c.items.length > 0),
       };
-      const r = await api<{ added: number; skipped: number; newCategories: number }>("/menu/ai/import", { method: "POST", body });
-      toast(`Added ${r.added} dish${r.added === 1 ? "" : "es"}${r.skipped ? `, skipped ${r.skipped} already on your menu` : ""}`);
+      const r = await api<{ added: number; skipped: number; newCategories: number; photos?: number }>("/menu/ai/import", { method: "POST", body });
+      toast(`Added ${r.added} dish${r.added === 1 ? "" : "es"}${r.photos ? ` (${r.photos} with photos)` : ""}${r.skipped ? `, skipped ${r.skipped} already on your menu` : ""}`);
       router.push("/app/menu");
     } catch (e) {
       setError((e as Error).message);
@@ -168,9 +172,21 @@ export default function MenuImport() {
                   {c.items.map((i) => (
                     <li key={i.key} className={`grid grid-cols-[20px_minmax(0,1fr)] gap-x-3 gap-y-2 px-5 py-3 lg:grid-cols-[20px_minmax(180px,1.2fr)_minmax(220px,2fr)_150px_120px] lg:items-start ${i.on ? "" : "opacity-55"}`}>
                       <input type="checkbox" aria-label={`Add ${i.name}`} checked={i.on} onChange={(e) => patchItem(c.key, i.key, { on: e.target.checked })} className="mt-2 size-4 accent-[var(--color-brand)]" />
-                      <div>
+                      <div className="flex items-start gap-2">
+                        {i.photo ? (
+                          <span className="relative shrink-0">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <button type="button" title={`Photo: ${i.photo.name}. Tap to change.`} onClick={() => setPhotoFor({ ck: c.key, ik: i.key, name: i.name })}><img src={thumbOf(i.photo, look)} alt="" className="size-12 rounded object-cover ring-1 ring-line" /></button>
+                            <button type="button" aria-label={`No photo for ${i.name}`} onClick={() => patchItem(c.key, i.key, { photo: null })} className="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-bg text-muted shadow ring-1 ring-line hover:text-heading"><IconClose className="size-3" /></button>
+                          </span>
+                        ) : (
+                          <button type="button" onClick={() => setPhotoFor({ ck: c.key, ik: i.key, name: i.name })} className="grid size-12 shrink-0 place-items-center rounded border border-dashed border-line-strong text-[10px] leading-tight text-muted hover:text-heading">Add<br />photo</button>
+                        )}
+                        <div className="min-w-0 flex-1">
                         <Input aria-label="Dish name" value={i.name} maxLength={80} onChange={(e) => patchItem(c.key, i.key, { name: e.target.value })} className="h-8" />
                         {i.exists && <p className="mt-1 text-[12px] text-muted">Already on your menu, so it&apos;s unticked.</p>}
+                        {i.photo && <p className="mt-1 truncate text-[12px] text-muted">Photo: {i.photo.name}</p>}
+                        </div>
                       </div>
                       <div className="col-start-2 lg:col-start-auto">
                         <Textarea aria-label="Description" rows={1} value={i.description} maxLength={500} placeholder="No description" onChange={(e) => patchItem(c.key, i.key, { description: e.target.value, written: false })} className="min-h-8 py-1.5 text-[13px]" />
@@ -201,7 +217,8 @@ export default function MenuImport() {
             );
           })}
         </div>
-        <p className="mt-4 text-[13px] text-muted">Dishes go in switched on and in stock. Add photos, add-ons and tax groups afterwards in Menu.</p>
+        <p className="mt-4 text-[13px] text-muted">Dishes go in switched on and in stock. Photos come from the Restrodine photo library; dishes it doesn&apos;t have go in without one, and you can upload your own in Menu.</p>
+        {photoFor && <LibraryPicker initial={photoFor.name} title={`Photo for ${photoFor.name}`} onClose={() => setPhotoFor(null)} onPick={(d, lk) => { patchItem(photoFor.ck, photoFor.ik, { photo: d }); setLook(lk); setPhotoFor(null); }} />}
       </div>
     );
   }
@@ -235,8 +252,8 @@ export default function MenuImport() {
             </ul>
           )}
           <details className="mt-5" open={text !== ""}>
-            <summary className="cursor-pointer text-sm font-medium text-heading">Or paste the menu as text</summary>
-            <Textarea className="mt-2 font-mono text-[13px]" rows={8} value={text} maxLength={40000} onChange={(e) => setText(e.target.value)} placeholder={"STARTERS\nPaneer Tikka 280\nChicken 65 320\n\nMAINS\nDal Makhani  half 180 / full 300"} aria-label="Menu text" />
+            <summary className="cursor-pointer text-sm font-medium text-heading">Or type what to add, or paste the menu</summary>
+            <Textarea className="mt-2 font-mono text-[13px]" rows={8} value={text} maxLength={40000} onChange={(e) => setText(e.target.value)} placeholder={"Add strawberry, mango and kiwi mojito, 120 each, under Mojito\n\nor paste a menu:\nSTARTERS\nPaneer Tikka 280\nDal Makhani  half 180 / full 300"} aria-label="Menu text" />
           </details>
         </Card>
         <div className="space-y-5">
@@ -249,6 +266,7 @@ export default function MenuImport() {
               <li>Sections become categories. Dishes you already have are spotted and left out.</li>
               <li>Half/Full and Small/Large prices become sizes.</li>
               <li>Veg and non-veg are set only where your menu shows them.</li>
+              <li>Dishes in the Restrodine photo library get their photo. Others come in without one.</li>
               <li>A long menu takes about a minute.</li>
             </ul>
           </Card>

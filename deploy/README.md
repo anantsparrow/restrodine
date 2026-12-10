@@ -71,3 +71,13 @@ Do this once after the first backup and then monthly.
 - Health: `https://restrodine.net/api/healthz` (checks the database). Add it to the status page / uptime monitor.
 - Logs: `docker compose logs --since 1h api` (rotated at 20 MB × 5 per service).
 - Watch for `rate limit: redis unavailable` and `mail` errors in the API log.
+
+## Dish photo library
+
+Common dishes photographed on a light and a dark table, used by Menu → Add from library, Add photos, the item
+name suggestions and AI menu import. The API reads them from `DISH_LIBRARY_DIR` (mounted read-only from
+`/srv/restrodine-dish-library/v1`). Fill or refresh it on the host; only new files are fetched:
+
+    sh deploy/sync-dish-library.sh /srv/restrodine-dish-library/v1
+
+The API picks up a new manifest within a minute. With no library the buttons simply don't show.

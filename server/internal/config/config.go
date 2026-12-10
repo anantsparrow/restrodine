@@ -19,9 +19,10 @@ type Config struct {
 	// DesktopManifest is where the latest Restrodine for Windows release is described (latest.json).
 	DesktopManifest string
 	// DomainTarget is the host a restaurant's own domain points at with a CNAME (its TLS is issued on demand).
-	DomainTarget string
-	AppSecret    string
-	MediaDir     string
+	DomainTarget   string
+	AppSecret      string
+	MediaDir       string
+	DishLibraryDir string // the shared dish photo library (manifest.json + photos); empty: no library
 	// AgentDir holds the print agent downloads (built into the Docker image).
 	AgentDir string
 
@@ -74,6 +75,7 @@ func Load() *Config {
 		DomainTarget:          get("CUSTOM_DOMAIN_TARGET", "domains.restrodine.net"),
 		AppSecret:             get("APP_SECRET", ""),
 		MediaDir:              get("MEDIA_DIR", "data/media"),
+		DishLibraryDir:        get("DISH_LIBRARY_DIR", ""),
 		AgentDir:              get("AGENT_DIR", "bin/agents"),
 		RedisURL:              get("REDIS_URL", ""),
 		TurnstileSiteKey:      get("TURNSTILE_SITE_KEY", ""),

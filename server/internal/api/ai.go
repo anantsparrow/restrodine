@@ -221,6 +221,9 @@ func (s *Server) aiReadMenu(w http.ResponseWriter, r *http.Request) error {
 	if len(b.Files) > 1 {
 		ask = "These are the pages of one menu, in order. Read them as one menu."
 	}
+	if b.Text != "" && len(b.Files) == 0 {
+		ask = "The owner typed this. It is either a menu, or plain words saying which dishes to add (for example \"strawberry and mango mojito, 120 each, under Mojito\"). Turn it into the dishes to add, with the prices and sections it gives."
+	}
 	if b.Text != "" {
 		ask += "\n\n<menu_text>\n" + b.Text + "\n</menu_text>"
 	}
@@ -244,6 +247,7 @@ func (s *Server) aiReadMenu(w http.ResponseWriter, r *http.Request) error {
 		Variants    []map[string]any `json:"variants"`
 		Diet        *string          `json:"diet"`
 		Written     bool             `json:"descriptionWritten"`
+		Photo       map[string]any   `json:"photo"` // suggested library photo, or nil
 	}
 	type catOut struct {
 		Name  string    `json:"name"`
@@ -297,9 +301,25 @@ func (s *Server) aiReadMenu(w http.ResponseWriter, r *http.Request) error {
 	if n == 0 {
 		return Err(422, "ai_empty", "No dishes could be read. Try a sharper, straight-on photo in good light.")
 	}
+	// Find a library photo for every dish; dishes the library doesn't have come in without one.
+	qs := []libQuery{}
+	for _, c := range cats {
+		for _, it := range c.Items {
+			qs = append(qs, libQuery{Name: it.Name, Category: c.Name, Diet: it.Diet})
+		}
+	}
+	sug := s.suggest(r.Context(), qs)
+	s.noteMisses(r.Context(), sug)
+	k := 0
+	for ci := range cats {
+		for ii := range cats[ci].Items {
+			cats[ci].Items[ii].Photo = sug[k].Match
+			k++
+		}
+	}
 	cur := strings.ToUpper(strings.TrimSpace(out.Currency))
 	s.audit(r.Context(), &t.RestaurantID, &userOf(r).ID, clientIP(r), "menu.ai_read", map[string]any{"pages": len(b.Files), "items": n})
-	return ok(w, map[string]any{"categories": cats, "notes": strings.TrimSpace(out.Notes), "currency": cur, "currencyMismatch": cur != "" && cur != t.Currency})
+	return ok(w, map[string]any{"categories": cats, "notes": strings.TrimSpace(out.Notes), "currency": cur, "currencyMismatch": cur != "" && cur != t.Currency, "look": s.pickLook(r.Context(), t.RestaurantID, "")})
 }
 
 // ---------------------------------------------------------------- importing the reviewed draft
@@ -312,6 +332,8 @@ type aiImportBody struct {
 			Description string  `json:"description"`
 			Price       int64   `json:"price"`
 			Diet        *string `json:"diet"`
+			Photo       string  `json:"photo"` // library dish slug
+			Look        string  `json:"look"`
 			Variants    []struct {
 				Name  string `json:"name"`
 				Price int64  `json:"price"`
@@ -378,7 +400,7 @@ func (s *Server) aiImport(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM menu_items WHERE restaurant_id=$1`, t.RestaurantID).Scan(&have); err != nil {
 		return err
 	}
-	added, skipped, newCats := 0, 0, 0
+	added, skipped, newCats, photos := 0, 0, 0, 0
 	lim, limited := t.Limit("menu_items")
 	for _, c := range b.Categories {
 		if len(c.Items) == 0 {
@@ -404,10 +426,19 @@ func (s *Server) aiImport(w http.ResponseWriter, r *http.Request) error {
 			if limited && have+added >= lim {
 				return Err(403, "limit_reached", "Your plan allows "+itoa(lim)+" menu items, and this would go over it. Untick some dishes or upgrade.")
 			}
+			var image *string
+			if d := s.lib().get(it.Photo); d != nil {
+				name, err := s.copyLibraryImage(d, s.pickLook(ctx, t.RestaurantID, it.Look))
+				if err != nil {
+					return err
+				}
+				image = &name
+				photos++
+			}
 			var id string
-			if err := tx.QueryRow(ctx, `INSERT INTO menu_items (restaurant_id, category_id, name, description, price, diet, allergens, sort)
-				VALUES ($1,$2,$3,$4,$5,$6,'{}', coalesce((SELECT max(sort)+1 FROM menu_items WHERE category_id=$2), 0)) RETURNING id`,
-				t.RestaurantID, catID, it.Name, it.Description, it.Price, it.Diet).Scan(&id); err != nil {
+			if err := tx.QueryRow(ctx, `INSERT INTO menu_items (restaurant_id, category_id, name, description, price, diet, image, allergens, sort)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,'{}', coalesce((SELECT max(sort)+1 FROM menu_items WHERE category_id=$2), 0)) RETURNING id`,
+				t.RestaurantID, catID, it.Name, it.Description, it.Price, it.Diet, image).Scan(&id); err != nil {
 				return err
 			}
 			seen := map[string]bool{}
@@ -427,8 +458,8 @@ func (s *Server) aiImport(w http.ResponseWriter, r *http.Request) error {
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	s.audit(ctx, &t.RestaurantID, &userOf(r).ID, clientIP(r), "menu.ai_import", map[string]any{"added": added, "skipped": skipped, "categories": newCats})
-	return ok(w, map[string]any{"added": added, "skipped": skipped, "newCategories": newCats})
+	s.audit(ctx, &t.RestaurantID, &userOf(r).ID, clientIP(r), "menu.ai_import", map[string]any{"added": added, "skipped": skipped, "categories": newCats, "photos": photos})
+	return ok(w, map[string]any{"added": added, "skipped": skipped, "newCategories": newCats, "photos": photos})
 }
 
 // ---------------------------------------------------------------- one description

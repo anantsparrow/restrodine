@@ -33,7 +33,9 @@ services:
       WEB_URL: https://${APP_DOMAIN}
       PUBLIC_API_URL: https://${APP_DOMAIN}/api
       MEDIA_DIR: /data/media
-    volumes: [media:/data/media]
+      # Shared dish photos, filled by deploy/sync-dish-library.sh on the host. Read-only.
+      DISH_LIBRARY_DIR: /data/dish-library
+    volumes: [media:/data/media, /srv/restrodine-dish-library/v1:/data/dish-library:ro]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_started }
