@@ -25,7 +25,7 @@ install:
       export RD_ANDROID_VERSION_CODE=$APPVEYOR_BUILD_NUMBER
       cd $HOME
       # Go
-      curl -fsSL https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz | tar xz
+      mkdir -p goroot && curl -fsSL https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz | tar xz -C goroot --strip-components=1
       # Java 17
       mkdir -p jdk && curl -fsSL "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse" | tar xz -C jdk --strip-components=1
       # Gradle
@@ -44,7 +44,10 @@ build_script:
   - sh: |
       set -e
       source ~/.nvm/nvm.sh && nvm use $NODE_VERSION > /dev/null
-      export JAVA_HOME=$HOME/jdk PATH=$HOME/go/bin:$HOME/jdk/bin:$HOME/gradle-${GRADLE_VERSION}/bin:$PATH
+      # The image has its own Go: use ours, and nothing else.
+      export GOROOT=$HOME/goroot GOTOOLCHAIN=local
+      export JAVA_HOME=$HOME/jdk PATH=$HOME/goroot/bin:$HOME/jdk/bin:$HOME/gradle-${GRADLE_VERSION}/bin:$PATH
+      go version
       export RD_ANDROID_VERSION_CODE=$APPVEYOR_BUILD_NUMBER
       cd $APPVEYOR_BUILD_FOLDER/apps/web && pnpm install --frozen-lockfile
       cd $APPVEYOR_BUILD_FOLDER && node apps/android/scripts/stage.mjs
