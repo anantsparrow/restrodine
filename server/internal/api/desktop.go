@@ -132,6 +132,23 @@ func (s *Server) agentFound(w http.ResponseWriter, r *http.Request, a agentCtx) 
 		}
 		list = append(list, found{Address: p.Address, Name: truncate(strings.TrimSpace(f.Name), 60), Kind: kind})
 	}
+	// A Bluetooth printer added to Windows as well shows up twice: as itself and as a Windows printer of the
+	// same name. Keep the direct Bluetooth one, which can cut paper and open the drawer.
+	bt := map[string]bool{}
+	for _, f := range list {
+		if f.Kind == "bluetooth" {
+			if n, _, ok := strings.Cut(f.Name, " (Bluetooth"); ok {
+				bt[strings.ToLower(n)] = true
+			}
+		}
+	}
+	kept := list[:0]
+	for _, f := range list {
+		if !(f.Kind == "windows" && bt[strings.ToLower(f.Name)]) {
+			kept = append(kept, f)
+		}
+	}
+	list = kept
 	if list == nil {
 		list = []found{}
 	}
