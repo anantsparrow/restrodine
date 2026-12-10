@@ -464,8 +464,8 @@ type grayPNG struct {
 // Logos turned black and white, by file name. An upload always gets a new name, so an entry never goes stale;
 // the cache is emptied when it grows past a few hundred logos.
 var (
-	grayLogosMu    sync.Mutex
-	grayLogos = map[string]grayPNG{}
+	grayLogosMu sync.Mutex
+	grayLogos   = map[string]grayPNG{}
 )
 
 func (s *Server) grayLogo(name string) (grayPNG, bool) {

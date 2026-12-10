@@ -169,7 +169,7 @@ func (s *Server) agentFound(w http.ResponseWriter, r *http.Request, a agentCtx) 
 		}
 		// Most Bluetooth printers are 58 mm (32 characters a line); the name usually says so.
 		width := 48
-		if strings.Contains(pick.Name, "58") || (pick.Kind == "bluetooth" && !strings.Contains(pick.Name, "80")) {
+		if paper58.MatchString(pick.Name) || (pick.Kind == "bluetooth" && !paper80.MatchString(pick.Name)) {
 			width = 32
 		}
 		tag, err := s.DB.Exec(ctx, `WITH mark AS (UPDATE print_agents SET auto_added=true WHERE id=$3 AND NOT auto_added RETURNING id)
@@ -1089,3 +1089,10 @@ func (p *pusher) counters(ctx context.Context, c map[string][]Row) error {
 	}
 	return nil
 }
+
+// A paper size in a printer's name: "POS-58", "80mm", "XP 80". Not digits inside a model or serial number
+// ("BTprinter080119").
+var (
+	paper58 = regexp.MustCompile(`(?i)(^|[^0-9])58(\s?mm)?([^0-9]|$)`)
+	paper80 = regexp.MustCompile(`(?i)(^|[^0-9])80(\s?mm)?([^0-9]|$)`)
+)

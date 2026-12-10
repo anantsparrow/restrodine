@@ -75,6 +75,9 @@ func btSerialPorts() []btPort {
 			if !ok {
 				continue // no longer paired
 			}
+			if notAPrinter(mac) {
+				continue // earbuds, phones and the like have serial ports too
+			}
 			seen[mac] = true
 			out = append(out, btPort{mac: colonMAC(mac), name: name, port: port})
 		}
@@ -96,6 +99,26 @@ func pairedName(mac string) (string, bool) {
 		name = "Bluetooth printer " + colonMAC(mac)
 	}
 	return name, true
+}
+
+// notAPrinter says a paired device calls itself something that is never a receipt printer. Every Bluetooth
+// device reports a class (the COD value Windows keeps): its major class is bits 8-12. Printers say Imaging
+// (6), or nothing useful (0, 31), so only the clear non-printers are skipped.
+func notAPrinter(mac string) bool {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, pairedKeys+`\`+strings.ToLower(mac), registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	cod, _, err := k.GetIntegerValue("COD")
+	if err != nil {
+		return false
+	}
+	switch (cod >> 8) & 0x1f {
+	case 1, 2, 4, 5, 7, 8, 9: // computer, phone, audio/video, keyboard/mouse, wearable, toy, health
+		return true
+	}
+	return false
 }
 
 func colonMAC(m string) string {

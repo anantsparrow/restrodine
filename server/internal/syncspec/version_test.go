@@ -12,7 +12,7 @@ import (
 // absorbed lists changes to synced tables after Version that older Windows apps handle anyway, with why.
 // Anything else needs Version bumped (and a new app release) instead.
 var absorbed = map[string]string{
-	"0031_standee_codes.sql users": "is_sales has a default and users only go down to the app; the app skips unknown keys.",
+	"0031_standee_codes.sql users":           "is_sales has a default and users only go down to the app; the app skips unknown keys.",
 	"0034_bill_options.sql billing_settings": "new columns with defaults; billing_settings only goes down to the app, which skips unknown keys (jsonb_populate_recordset).",
 }
 
