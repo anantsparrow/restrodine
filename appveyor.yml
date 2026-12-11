@@ -11,7 +11,7 @@ branches:
   only: [android-app, main]
 
 environment:
-  RD_ANDROID_VERSION: 0.1.1
+  RD_ANDROID_VERSION: 0.1.2
   GO_VERSION: 1.26.0
   NODE_VERSION: 22
   GRADLE_VERSION: 8.11.1
