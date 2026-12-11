@@ -120,6 +120,9 @@ func (s *Server) listOrders(w http.ResponseWriter, r *http.Request) error {
 		start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
 		args = append(args, start, start.Add(24*time.Hour))
 		where += ` AND o.created_at >= $` + itoa(len(args)-1) + ` AND o.created_at < $` + itoa(len(args))
+		if q.Get("status") == "closed" {
+			where += ` AND o.status IN ('completed','cancelled')`
+		}
 	}
 	rows, err := s.DB.Query(ctx, `SELECT o.id, o.branch_id, o.number, o.source, o.type, o.status, o.table_name, o.customer_name, o.customer_phone, o.note, o.total, o.currency,
 			o.payment_status, o.payment_method, o.pay_online, o.cancel_reason, o.created_at, o.updated_at, o.awaiting_payment, o.table_id, `+orderExtraCols+`

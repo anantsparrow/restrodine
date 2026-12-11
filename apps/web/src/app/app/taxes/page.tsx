@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { pct } from "@/components/billing";
 import { IconPlus } from "@/components/icons";
 import { useToast } from "@/components/toast";
-import { Badge, Banner, Button, Card, Dialog, Field, Input, PageHeader, Select, Skeleton, Switch, Textarea } from "@/components/ui";
+import { Badge, Banner, Button, Card, Dialog, Field, Input, PageHeader, Select, Skeleton, Switch } from "@/components/ui";
 import { api, useApi, useFormError } from "@/lib/client";
 
 interface Settings {
@@ -13,14 +13,6 @@ interface Settings {
   billQr: QR; billQrLabel: string; billQrUrl: string; showCashier: boolean; showGuest: boolean; showTaxBase: boolean; showSac: boolean;
 }
 type QR = "order" | "review" | "menu" | "upi" | "custom" | "none";
-const QRS: { value: QR; label: string; words: string; hint: string }[] = [
-  { value: "order", label: "Pay and rate (the guest's bill)", words: "Scan to rate your visit", hint: "Opens this bill on the guest's phone. They can pay what's due and rate their visit. Above the QR: \"Scan to pay and rate us\" while something is due, \"Scan to rate your visit\" once paid." },
-  { value: "review", label: "Google review", words: "Scan to review us on Google", hint: "Opens your Google review page." },
-  { value: "menu", label: "Our menu", words: "Scan to see our menu", hint: "Opens your digital menu, so guests can come back and order." },
-  { value: "upi", label: "UPI payment", words: "Scan to pay by UPI", hint: "Opens the guest's UPI app with your UPI ID and the amount due. Only printed while something is due." },
-  { value: "custom", label: "Your own link", words: "", hint: "Any link: Instagram, a loyalty form, your website." },
-  { value: "none", label: "No QR code", words: "", hint: "Bills end with the footer." },
-];
 interface Group { id: string; name: string; isDefault: boolean; components: { name: string; rateBp: number }[]; items: number }
 interface Data { settings: Settings; taxGroups: Group[]; taxId: string | null; country: string; googleReview: boolean }
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -116,12 +108,7 @@ export default function TaxesPage() {
           </div>
         </Card>
 
-        <Card title="On the printed bill">
-          <div className="mb-4 border-b border-line pb-4">
-            <Row title="Print logo on bills" hint={<>Your logo from <Link href="/app/settings" className="text-brand hover:underline">Settings</Link>, above the restaurant name. Thermal printers print it in black and white.</>}>
-              <Switch checked={s.printLogo} onChange={(v) => set("printLogo", v)} label="Print logo on bills" />
-            </Row>
-          </div>
+        <Card title="Bill numbers and tax registration">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="taxid" label={india ? "GSTIN" : "Tax registration number"} error={err.field("taxId")} hint={india ? "With a GSTIN, bills print as Tax Invoice." : "VAT or sales tax number, if you have one."}>
               <Input id="taxid" value={taxId} onChange={(e) => setTaxId(e.target.value.toUpperCase())} maxLength={30} className="font-mono" />
@@ -137,11 +124,12 @@ export default function TaxesPage() {
                 <Input id="upi" value={s.upiId} onChange={(e) => set("upiId", e.target.value.trim())} maxLength={100} placeholder="spiceroute@okaxis" className="font-mono" />
               </Field>
             ) : <div />}
-            <Field id="hdr" label="Header" hint="Under your address, like FSSAI licence number."><Textarea id="hdr" rows={2} value={s.billHeader} onChange={(e) => set("billHeader", e.target.value)} maxLength={300} /></Field>
-            <Field id="ftr" label="Footer"><Textarea id="ftr" rows={2} value={s.billFooter} onChange={(e) => set("billFooter", e.target.value)} maxLength={300} /></Field>
+          </div>
+          <div className="mt-5 flex items-center justify-between gap-4 rounded-md bg-subtle px-4 py-3">
+            <p className="text-[13px] text-muted">Logo, header, footer, QR code, token and the other lines on the bill are in Bill design, with a preview.</p>
+            <Link href="/app/bill-design" className="shrink-0 text-sm font-medium text-brand hover:underline">Bill design</Link>
           </div>
         </Card>
-        <BillLines s={s} set={set} data={data} err={err} />
         {err.general && <div className="xl:col-span-2"><Banner tone="bad">{err.general}</Banner></div>}
       </div>
 
@@ -201,41 +189,5 @@ function GroupDialog({ group, india, onClose, onDone }: { group: Group | null; i
         {err.general && <Banner tone="bad">{err.general}</Banner>}
       </div>
     </Dialog>
-  );
-}
-
-/** The QR code at the foot of the bill and the optional lines: the same choice drives the printer, the browser print and the PDF. */
-function BillLines({ s, set, data, err }: { s: Settings; set: <K extends keyof Settings>(k: K, v: Settings[K]) => void; data: Data; err: ReturnType<typeof useFormError> }) {
-  const india = data.country === "IN";
-  const kinds = QRS.filter((q) => q.value !== "upi" || india);
-  const q = QRS.find((x) => x.value === s.billQr) ?? QRS[0];
-  const missing = s.billQr === "review" && !data.googleReview ? <>Add your Google review link under <Link href="/app/feedback" className="text-brand hover:underline">Feedback</Link> first.</>
-    : s.billQr === "upi" && !s.upiId ? "Enter your UPI ID above first." : null;
-  return (
-    <Card className="xl:col-span-2" title="QR code and lines on the bill" description="Printed bills, the browser print and the PDF guests get on WhatsApp all follow these.">
-      <div className="grid gap-x-8 gap-y-4 lg:grid-cols-2">
-        <div className="space-y-4">
-          <Field id="qr" label="QR code at the bottom" error={err.field("billQr")} hint={missing ?? q.hint}>
-            <Select id="qr" value={s.billQr} onChange={(e) => set("billQr", e.target.value as QR)}>{kinds.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</Select>
-          </Field>
-          {s.billQr === "custom" && (
-            <Field id="qrurl" label="Link" error={err.field("billQrUrl")}>
-              <Input id="qrurl" value={s.billQrUrl} onChange={(e) => set("billQrUrl", e.target.value.trim())} maxLength={300} placeholder="https://instagram.com/yourcafe" />
-            </Field>
-          )}
-          {s.billQr !== "none" && (
-            <Field id="qrlabel" label="Words above the QR" error={err.field("billQrLabel")} hint={s.billQr === "custom" ? "Say what scanning does." : "Leave empty for the usual words."}>
-              <Input id="qrlabel" value={s.billQrLabel} onChange={(e) => set("billQrLabel", e.target.value)} maxLength={60} placeholder={q.words || "Like: Follow us on Instagram"} />
-            </Field>
-          )}
-        </div>
-        <div className="divide-y divide-line">
-          <Row title="Who served" hint={"\"Served by\" and the staff member's name."}><Switch checked={s.showCashier} onChange={(v) => set("showCashier", v)} label="Who served" /></Row>
-          <Row title="Guest's name and phone" hint="When the order has them. Delivery bills always show them."><Switch checked={s.showGuest} onChange={(v) => set("showGuest", v)} label="Guest's name and phone" /></Row>
-          <Row title="Amount each tax is on" hint={"Like \"CGST 2.5% on 1,124.00\"."}><Switch checked={s.showTaxBase} onChange={(v) => set("showTaxBase", v)} label="Amount each tax is on" /></Row>
-          {india && <Row title="SAC code" hint="Restaurant service code 996331, on bills with a GSTIN."><Switch checked={s.showSac} onChange={(v) => set("showSac", v)} label="SAC code" /></Row>}
-        </div>
-      </div>
-    </Card>
   );
 }

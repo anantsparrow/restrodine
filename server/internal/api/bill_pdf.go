@@ -208,7 +208,12 @@ func (s *Server) drawReceipt(pdf *fpdf.Fpdf, doc map[string]any) float64 {
 			pdf.SetY(pdf.GetY() + dh + 1.5)
 		}
 	}
-	center(str(re["name"]), true, big)
+	st, _ := doc["style"].(billStyle)
+	if st.NameSize == "normal" {
+		center(str(re["name"]), true, size)
+	} else {
+		center(str(re["name"]), true, big)
+	}
 	if a := str(re["address"]); a != "" {
 		center(a, false, size)
 	}
@@ -234,6 +239,10 @@ func (s *Server) drawReceipt(pdf *fpdf.Fpdf, doc map[string]any) float64 {
 	}
 	pdf.Ln(1.5)
 	center(doc["docType"].(string), true, size)
+	if tok, _ := doc["token"].(int); tok > 0 {
+		center("TOKEN", true, size)
+		center(strconv.Itoa(tok), true, size*3)
+	}
 	if gst["scheme"] == "composition" && str(re["country"]) == "IN" {
 		center("Composition taxable person, not eligible to collect tax on supplies", false, 7.6)
 	}
@@ -286,13 +295,20 @@ func (s *Server) drawReceipt(pdf *fpdf.Fpdf, doc map[string]any) float64 {
 	}
 	dash()
 
-	// Items: Item, Qty, Amount.
-	qtyW, amtW := 7.8, 19.6
-	nameW := W - qtyW - amtW
+	// Items: Item, Qty, (Rate,) Amount.
+	qtyW, amtW, rateW := 7.8, 19.6, 0.0
+	if st.Rate {
+		rateW = 17.6
+	}
+	nameW := W - qtyW - amtW - rateW
 	font(true, size)
 	pdf.CellFormat(nameW, lh, "Item", "", 0, "L", false, 0, "")
 	pdf.CellFormat(qtyW, lh, "Qty", "", 0, "R", false, 0, "")
+	if st.Rate {
+		pdf.CellFormat(rateW, lh, "Rate", "", 0, "R", false, 0, "")
+	}
 	pdf.CellFormat(amtW, lh, "Amount", "", 1, "R", false, 0, "")
+	count := 0
 	for _, it := range items {
 		if it.Voided {
 			continue
@@ -311,15 +327,23 @@ func (s *Server) drawReceipt(pdf *fpdf.Fpdf, doc map[string]any) float64 {
 		font(false, size)
 		y := pdf.GetY()
 		pdf.MultiCell(nameW-1, lh, name, "", "L", false)
-		if len(mods) > 0 {
+		count += it.Quantity
+		if len(mods) > 0 && st.AddOns {
 			pdf.SetX(margin + 2)
 			pdf.MultiCell(nameW-3, lh, "+ "+strings.Join(mods, ", "), "", "L", false)
 		}
 		y2 := pdf.GetY()
 		pdf.SetXY(margin+nameW, y)
 		pdf.CellFormat(qtyW, lh, strconv.Itoa(it.Quantity), "", 0, "R", false, 0, "")
+		if st.Rate {
+			pdf.CellFormat(rateW, lh, m(it.Unit), "", 0, "R", false, 0, "")
+		}
 		pdf.CellFormat(amtW, lh, m(it.Total), "", 0, "R", false, 0, "")
 		pdf.SetXY(margin, y2)
+	}
+	if st.ItemCount {
+		pdf.Ln(1)
+		full("Total items: " + strconv.Itoa(count))
 	}
 	if sac := str(gst["sac"]); sac != "" {
 		pdf.Ln(1)
@@ -368,6 +392,9 @@ func (s *Server) drawReceipt(pdf *fpdf.Fpdf, doc map[string]any) float64 {
 	}
 	dash()
 	pair("TOTAL "+cur, m(bill.Total), true, big)
+	if st.Savings && bill.DiscountAmount > 0 && !bill.Complimentary {
+		center("You saved "+cur+" "+m(bill.DiscountAmount), true, size)
+	}
 
 	// Payments.
 	paid := []paymentOut{}
@@ -379,6 +406,9 @@ func (s *Server) drawReceipt(pdf *fpdf.Fpdf, doc map[string]any) float64 {
 	if len(paid) > 0 {
 		dash()
 		for _, p := range paid {
+			if !st.Payments {
+				break
+			}
 			label := "Paid "
 			if p.Kind == "refund" {
 				label = "Refund "
@@ -390,7 +420,7 @@ func (s *Server) drawReceipt(pdf *fpdf.Fpdf, doc map[string]any) float64 {
 			pair(label+method, m(p.Amount), false, size)
 		}
 		for _, p := range paid {
-			if p.Method == "cash" && p.Tendered != nil && *p.Tendered > p.Amount {
+			if st.Payments && p.Method == "cash" && p.Tendered != nil && *p.Tendered > p.Amount {
 				pair("Cash given", m(*p.Tendered), false, size)
 				pair("Change", m(*p.Tendered-p.Amount), false, size)
 			}

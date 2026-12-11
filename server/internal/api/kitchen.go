@@ -884,7 +884,11 @@ func (s *Server) getKot(w http.ResponseWriter, r *http.Request) error {
 	if len(kots) == 0 || !t.CanBranch(kots[0].BranchID) {
 		return notFound("That ticket")
 	}
-	return ok(w, map[string]any{"kot": kots[0], "restaurant": t.Name})
+	// What the browser print page needs to draw the ticket in the restaurant's KOT style.
+	var sentBy *string
+	var covers *int
+	_ = s.DB.QueryRow(r.Context(), `SELECT u.name, o.covers FROM kots k JOIN orders o ON o.id=k.order_id LEFT JOIN users u ON u.id=k.created_by WHERE k.id::text=$1`, kots[0].ID).Scan(&sentBy, &covers)
+	return ok(w, map[string]any{"kot": kots[0], "restaurant": t.Name, "style": s.loadKotStyle(r.Context(), t.RestaurantID), "sentBy": sentBy, "covers": covers})
 }
 
 // orderByRef finds an order a POS already sent with its own reference.

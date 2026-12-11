@@ -35,9 +35,10 @@ const since = sinceLabel;
 
 export default function OrdersPage() {
   const { me } = useMe();
-  const [view, setView] = useState<"board" | "today">("board");
+  const [view, setView] = useState<"board" | "today" | "closed">("board");
+  const [day, setDay] = useState(localDay);
   const { data: dayClose } = useApi<{ orders: unknown[]; registers: unknown[] }>(me && can(me, "orders.manage") ? "/day-close" : null);
-  const { data, loading, reload, setData } = useApi<OrdersData>(`/orders?view=${view === "board" ? "active" : "today"}`);
+  const { data, loading, reload, setData } = useApi<OrdersData>(view === "board" ? "/orders?view=active" : view === "today" ? "/orders?view=today" : `/orders?view=today&date=${day}&status=closed`);
   const toast = useToast();
   const now = useNow();
   const [sound, setSound] = useState(true);
@@ -112,7 +113,7 @@ export default function OrdersPage() {
         </span>}
         actions={<>
           <label className="flex items-center gap-2 text-[13px] text-muted"><Switch checked={sound} onChange={(v) => { setSound(v); localStorage.setItem("rd_order_sound", v ? "on" : "off"); if (v) chime(); }} label="Sound for new orders" />Sound</label>
-          <Segmented label="View" value={view} onChange={setView} options={[{ value: "board", label: "Board" }, { value: "today", label: "Today" }]} />
+          <Segmented label="View" value={view} onChange={setView} options={[{ value: "board", label: "Board" }, { value: "today", label: "Today" }, { value: "closed", label: "Closed" }]} />
         </>}
       />
 
@@ -138,6 +139,8 @@ export default function OrdersPage() {
         <div className="grid gap-4 lg:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-72" />)}</div>
       ) : view === "today" ? (
         <TodayList orders={orders} now={now} />
+      ) : view === "closed" ? (
+        <ClosedList orders={orders} day={day} setDay={setDay} loading={loading} />
       ) : (
         <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
           {COLUMNS.map((col) => {
@@ -244,7 +247,7 @@ function TodayList({ orders, now }: { orders: Order[]; now: number }) {
     <Card flush title={`${orders.length} order${orders.length === 1 ? "" : "s"} today`} description={`${money(sales, cur)} ordered · ${money(unpaid, cur)} still unpaid`}>
       <div className="overflow-x-auto">
         <table className="data-table in-card">
-          <thead><tr><th>Order</th><th>Table</th><th>Items</th><th>Status</th><th>Payment</th><th className="text-right">Total</th><th className="text-right">Placed</th></tr></thead>
+          <thead><tr><th>Order</th><th>Table</th><th>Items</th><th>Status</th><th>Payment</th><th className="text-right">Total</th><th className="text-right">Placed</th><th className="w-10" /></tr></thead>
           <tbody>
             {orders.map((o) => (
               <tr key={o.id}>
@@ -255,8 +258,66 @@ function TodayList({ orders, now }: { orders: Order[]; now: number }) {
                 <td><PayBadge o={o} /></td>
                 <td className="text-right tabular-nums">{money(o.total, o.currency)}</td>
                 <td className="text-right text-muted tabular-nums">{new Date(o.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}{mins(now, o.createdAt) < 60 && <span className="text-faint"> · {since(mins(now, o.createdAt))}</span>}</td>
+                <td className="r">{o.status !== "cancelled" && <PrintBillButton o={o} />}</td>
               </tr>
             ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+/** Today's date where this device is, as 2026-12-11. */
+function localDay() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function PrintBillButton({ o }: { o: Order }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button size="sm" className="whitespace-nowrap" busy={busy} title={`Print the bill for order #${o.number} again`}
+      onClick={() => { setBusy(true); void printBill(o.id).then((m) => toast(m)).catch((e: Error) => toast(e.message, "bad")).finally(() => setBusy(false)); }}>
+      Print bill
+    </Button>
+  );
+}
+
+/** Closed and cancelled orders for one day, to look one up and print its bill again. */
+function ClosedList({ orders, day, setDay, loading }: { orders: Order[]; day: string; setDay: (d: string) => void; loading: boolean }) {
+  const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase().replace(/^#/, "");
+  const list = needle ? orders.filter((o) => String(o.number) === needle || [o.table, o.customerName, o.customerPhone].some((x) => x?.toLowerCase().includes(needle))) : orders;
+  const closed = orders.filter((o) => o.status === "completed");
+  const cur = orders[0]?.currency;
+  const sales = closed.reduce((s, o) => s + o.total, 0);
+  return (
+    <Card flush title={`${closed.length} closed order${closed.length === 1 ? "" : "s"}${orders.length > closed.length ? ` · ${orders.length - closed.length} cancelled` : ""}`}
+      description={cur ? `${money(sales, cur)} in closed orders on this day` : "Orders closed or cancelled on this day. Print any bill again."}
+      actions={<div className="flex items-center gap-2">
+        <Input type="search" aria-label="Find an order" placeholder="Order #, table, guest" value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
+        <Input type="date" aria-label="Day" value={day} max={localDay()} onChange={(e) => e.target.value && setDay(e.target.value)} className="w-40" />
+      </div>}>
+      <div className="overflow-x-auto">
+        <table className="data-table in-card">
+          <thead><tr><th>Order</th><th>Table</th><th>Items</th><th>Status</th><th>Payment</th><th className="text-right">Total</th><th className="text-right">Placed</th><th className="w-10" /></tr></thead>
+          <tbody>
+            {loading && !orders.length ? <tr><td colSpan={8} className="py-8 text-center text-muted">Loading…</td></tr>
+              : list.length === 0 ? <tr><td colSpan={8} className="py-8 text-center text-muted">{orders.length ? "No closed order matches that." : "No closed orders on this day."}</td></tr>
+              : list.map((o) => (
+                <tr key={o.id}>
+                  <td className="font-medium text-heading tabular-nums">#{o.number}</td>
+                  <td>{o.table ?? (o.type === "delivery" ? "Delivery" : "Takeaway")}</td>
+                  <td className="max-w-[320px] truncate text-muted">{o.items.map((l) => `${l.quantity}× ${l.name}`).join(", ")}</td>
+                  <td>{o.status === "cancelled" ? <span title={o.cancelReason ?? ""}><Badge tone="bad">Cancelled</Badge></span> : <Badge tone="ok">Closed</Badge>}</td>
+                  <td><PayBadge o={o} /></td>
+                  <td className="text-right tabular-nums">{money(o.total, o.currency)}</td>
+                  <td className="text-right text-muted tabular-nums">{new Date(o.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</td>
+                  <td className="r">{o.status !== "cancelled" && <PrintBillButton o={o} />}</td>
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>

@@ -203,6 +203,12 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
   const [lines, setLines] = useState<NewLine[]>([]);
   const [cat, setCat] = useState<string>("all");
   const [q, setQ] = useState("");
+  // Dish photos on the tiles, on or off for this device: a busy counter may want more dishes on screen.
+  const [photosOff, setPhotosOff] = useState(false);
+  useEffect(() => { setPhotosOff(localStorage.getItem("rd_pos_photos") === "off"); }, []);
+  const togglePhotos = () => setPhotosOff((v) => { localStorage.setItem("rd_pos_photos", v ? "on" : "off"); return !v; });
+  const anyPhoto = useMemo(() => data.categories.some((c) => c.items.some((i) => i.imageUrl)), [data.categories]);
+  const photos = anyPhoto && !photosOff;
   const [picking, setPicking] = useState<MenuItem | null>(null);
   const [customer, setCustomer] = useState({ name: "", phone: "", note: "", address: "", landmark: "" });
   const [saved, setSaved] = useState<FoundCustomer["addresses"]>([]);
@@ -421,7 +427,8 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
             <kbd className="rounded border border-line-strong px-1 text-[11px] text-muted">/</kbd>
           </label>
           {parsed.qty > 1 && <span className="rounded-md bg-brand-soft px-2 py-1 text-[13px] font-medium text-heading">{parsed.qty} ×</span>}
-          <Button variant="ghost" className="ml-auto hidden xl:inline-flex" onClick={() => setKeysHelp(true)} title="Keyboard shortcuts (?)">Shortcuts</Button>
+          {anyPhoto && <Button variant="ghost" className="ml-auto" onClick={togglePhotos} aria-pressed={!photosOff} title="Show or hide dish photos on this device">{photosOff ? "Show photos" : "Hide photos"}</Button>}
+          <Button variant="ghost" className={`${anyPhoto ? "" : "ml-auto "}hidden xl:inline-flex`} onClick={() => setKeysHelp(true)} title="Keyboard shortcuts (?)">Shortcuts</Button>
         </div>
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Categories" className="hidden w-44 shrink-0 overflow-y-auto border-r border-line bg-bg p-2 xl:block">
@@ -441,7 +448,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
               ))}
             </div>
             {items.length === 0 ? <p className="py-16 text-center text-sm text-muted">No items match.</p> : (
-              <ul className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5">
+              <ul className={`grid gap-2.5 ${photos ? "grid-cols-[repeat(auto-fill,minmax(150px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(140px,1fr))]"}`}>
                 {items.map((it, idx) => {
                   const p = fromPrice(it);
                   const active = !!q.trim() && idx === hl;
@@ -450,6 +457,12 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
                     <li key={it.id}>
                       <button type="button" disabled={!it.isAvailable || !!closed} onClick={() => tapItem(it)}
                         className={`relative flex min-h-[92px] w-full flex-col rounded-lg bg-bg p-3 text-left shadow-card ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${active ? "ring-2 ring-brand" : inTicket ? "ring-brand" : "ring-line hover:ring-line-strong"}`}>
+                        {photos && (
+                          <span className="-mx-3 -mt-3 mb-2 block aspect-[4/3] overflow-hidden rounded-t-lg bg-subtle">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            {it.imageUrl && <img src={it.imageUrl} alt="" loading="lazy" decoding="async" draggable={false} className="h-full w-full object-cover" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
+                          </span>
+                        )}
                         <span className="flex items-start gap-1.5"><DietMark diet={it.diet} size={11} />{it.jain && <JainTag />}<span className="line-clamp-2 flex-1 text-[13px] leading-snug font-medium text-heading">{it.name}</span>{it.code && <span className="shrink-0 rounded bg-subtle px-1 font-mono text-[10px] text-muted">{it.code}</span>}</span>
                         {/* Every size with its price on the tile, so the cashier sees M, L, XL or the 4-piece rate without opening it. */}
                         {it.variants.length > 0 && (

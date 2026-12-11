@@ -21,7 +21,8 @@ import (
 
 // ---------------------------------------------------------------- what gets printed
 
-// renderKOT lays out a kitchen ticket: big table name, then each line with its add-ons and notes.
+// renderKOT lays out a kitchen ticket in the restaurant's KOT style: big table name (or token), then each
+// line with its add-ons and notes.
 func (s *Server) renderKOT(ctx context.Context, kotID string, width int) ([]byte, error) {
 	ks, err := s.kotsFor(ctx, `k.id::text=$1`, kotID)
 	if err != nil {
@@ -31,14 +32,26 @@ func (s *Server) renderKOT(ctx context.Context, kotID string, width int) ([]byte
 		return nil, pgx.ErrNoRows
 	}
 	k := ks[0]
-	var tz string
-	_ = s.DB.QueryRow(ctx, `SELECT re.timezone FROM kots k JOIN restaurants re ON re.id=k.restaurant_id WHERE k.id::text=$1`, kotID).Scan(&tz)
+	var tz, restaurant, restaurantID string
+	var sentBy *string
+	var covers *int
+	_ = s.DB.QueryRow(ctx, `SELECT re.timezone, re.name, re.id, u.name, o.covers FROM kots k JOIN restaurants re ON re.id=k.restaurant_id
+		JOIN orders o ON o.id=k.order_id LEFT JOIN users u ON u.id=k.created_by WHERE k.id::text=$1`, kotID).Scan(&tz, &restaurant, &restaurantID, &sentBy, &covers)
+	st := s.loadKotStyle(ctx, restaurantID)
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
 		loc = time.UTC
 	}
+	return kotTicket(k, st, restaurant, deref(sentBy), covers, loc, width), nil
+}
+
+// kotTicket draws the ticket. Kept apart from the database so the style editor's choices map one to one.
+func kotTicket(k *kotOut, st kotStyle, restaurant, sentBy string, covers *int, loc *time.Location, width int) []byte {
 	e := newESCPOS(width)
-	e.align(1).bold(true).size(2, 2)
+	e.align(1)
+	if st.Header != "" {
+		e.bold(true).wrapped(st.Header, width).bold(false)
+	}
 	head := "TAKEAWAY"
 	switch {
 	case k.Table != nil:
@@ -46,27 +59,45 @@ func (s *Server) renderKOT(ctx context.Context, kotID string, width int) ([]byte
 	case k.Type == "delivery":
 		head = "DELIVERY"
 	}
-	e.wrapped(head, width/2)
-	e.size(1, 1)
-	if k.Station != nil {
-		e.line(strings.ToUpper(*k.Station))
+	if st.hasToken(k.Table != nil) {
+		// The token is what the counter calls out: as big as the printer goes.
+		e.bold(true).size(1, 1).line("TOKEN").size(3, 3).line(strconv.Itoa(k.OrderNumber)).size(1, 1).line(head).bold(false)
+	} else {
+		e.bold(true).size(2, 2).wrapped(head, width/2).size(1, 1).bold(false)
 	}
-	e.bold(false).line("KOT " + strconv.Itoa(k.Number) + "  -  Order #" + strconv.Itoa(k.OrderNumber))
-	e.line(k.CreatedAt.In(loc).Format("02 Jan 15:04"))
-	if k.Customer != nil {
-		e.line(*k.Customer)
+	if st.Station && k.Station != nil {
+		e.bold(true).line(strings.ToUpper(*k.Station)).bold(false)
+	}
+	e.line("KOT " + strconv.Itoa(k.Number) + "  -  Order #" + strconv.Itoa(k.OrderNumber))
+	if st.Time {
+		e.line(k.CreatedAt.In(loc).Format("02 Jan 15:04"))
+	}
+	if st.Guest && k.Customer != nil && *k.Customer != "" {
+		e.wrapped(*k.Customer, width)
+	}
+	if st.Covers && covers != nil && *covers > 0 {
+		e.line("Guests: " + strconv.Itoa(*covers))
+	}
+	if st.SentBy && sentBy != "" {
+		e.wrapped("By "+sentBy, width)
 	}
 	e.align(0).rule('=')
+	count := 0
 	for _, it := range k.Items {
 		if it.Voided {
 			e.bold(true).pair("CANCEL "+it.Name, "x"+strconv.Itoa(it.Quantity)).bold(false)
 			continue
 		}
+		count += it.Quantity
 		name := it.Name
 		if it.Variant != nil {
 			name += " (" + *it.Variant + ")"
 		}
-		e.bold(true).size(1, 2).pair(name, "x"+strconv.Itoa(it.Quantity)).size(1, 1).bold(false)
+		if st.ItemSize == "large" {
+			e.bold(true).size(1, 2).pair(name, "x"+strconv.Itoa(it.Quantity)).size(1, 1).bold(false)
+		} else {
+			e.bold(true).pair(name, "x"+strconv.Itoa(it.Quantity)).bold(false)
+		}
 		for _, m := range it.Modifiers {
 			var mod struct{ Name string }
 			if json.Unmarshal(m, &mod) == nil && mod.Name != "" {
@@ -77,11 +108,27 @@ func (s *Server) renderKOT(ctx context.Context, kotID string, width int) ([]byte
 			e.bold(true).wrapped("  ** "+*it.Note, width).bold(false)
 		}
 	}
-	if k.OrderNote != nil && *k.OrderNote != "" {
+	if st.ItemCount {
+		e.rule('-').pair("Items", strconv.Itoa(count))
+	}
+	if st.OrderNote && k.OrderNote != nil && *k.OrderNote != "" {
 		e.rule('-').bold(true).wrapped("NOTE: "+*k.OrderNote, width).bold(false)
 	}
-	e.rule('=').cut()
-	return e.bytes(), nil
+	e.rule('=')
+	if (st.Restaurant && restaurant != "") || st.Footer != "" {
+		e.align(1).feed(1)
+		if st.Restaurant && restaurant != "" {
+			e.bold(true).wrapped(restaurant, width).bold(false)
+		}
+		if st.Footer != "" {
+			e.wrapped(st.Footer, width)
+		}
+	}
+	if st.Feed > 0 {
+		e.feed(st.Feed)
+	}
+	e.cut()
+	return e.bytes()
 }
 
 // renderBill lays out the customer's bill from the same document the browser print page uses.
@@ -109,13 +156,18 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		loc = time.UTC
 	}
 	m := func(v int64) string { return billNumber(v, cur) } // 1,124.00, as on the browser print and the PDF
+	st, _ := doc["style"].(billStyle)
 
 	e := newESCPOS(width)
 	if name, _ := doc["logo"].(string); name != "" {
 		// Font A is 12 dots wide, so the paper is width*12 dots (384 on 58 mm, 576 on 80 mm).
 		e.align(0).raster(s.billLogo(name, width*12))
 	}
-	e.align(1).bold(true).size(2, 2).wrapped(str(re["name"]), width/2).size(1, 1).bold(false)
+	if st.NameSize == "normal" {
+		e.align(1).bold(true).wrapped(str(re["name"]), width).bold(false)
+	} else {
+		e.align(1).bold(true).size(2, 2).wrapped(str(re["name"]), width/2).size(1, 1).bold(false)
+	}
 	if a := str(re["address"]); a != "" {
 		e.wrapped(a, width)
 	}
@@ -143,6 +195,9 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 	e.bold(true).line(doc["docType"].(string))
 	if doc["duplicate"].(bool) {
 		e.line("DUPLICATE COPY")
+	}
+	if tok, _ := doc["token"].(int); tok > 0 {
+		e.line("TOKEN").size(3, 3).line(strconv.Itoa(tok)).size(1, 1)
 	}
 	e.bold(false)
 	if india && gst["scheme"] == "composition" {
@@ -196,16 +251,30 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		e.wrapped("Place of supply "+str(gst["state"])+" ("+str(gst["stateCode"])+")", width)
 	}
 	e.rule('-')
-	// Item, Qty, Amount: the amount column is as wide as the longest amount, with a space before it.
-	amtW, qtyW := len("Amount")+1, 4
+	// Item, Qty, (Rate,) Amount: the amount column is as wide as the longest amount, with a space before it.
+	amtW, qtyW, rateW := len("Amount")+1, 4, 0
+	if st.Rate {
+		rateW = len("Rate") + 1
+	}
+	count := 0
 	for _, it := range items {
 		if !it.Voided {
 			amtW = max(amtW, len(asciiOnly(m(it.Total)))+1)
 			qtyW = max(qtyW, len(strconv.Itoa(it.Quantity))+1)
+			if st.Rate {
+				rateW = max(rateW, len(asciiOnly(m(it.Unit)))+1)
+			}
+			count += it.Quantity
 		}
 	}
-	nameW := width - amtW - qtyW
-	e.bold(true).line(padRight("Item", nameW) + padLeft("Qty", qtyW) + padLeft("Amount", amtW)).bold(false)
+	nameW := width - amtW - qtyW - rateW
+	rate := func(s string) string {
+		if !st.Rate {
+			return ""
+		}
+		return padLeft(s, rateW)
+	}
+	e.bold(true).line(padRight("Item", nameW) + padLeft("Qty", qtyW) + rate("Rate") + padLeft("Amount", amtW)).bold(false)
 	for _, it := range items {
 		if it.Voided {
 			continue
@@ -217,7 +286,7 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		lines := wrapText(asciiOnly(name), nameW-1)
 		for i, l := range lines {
 			if i == 0 {
-				e.line(padRight(l, nameW) + padLeft(strconv.Itoa(it.Quantity), qtyW) + padLeft(asciiOnly(m(it.Total)), amtW))
+				e.line(padRight(l, nameW) + padLeft(strconv.Itoa(it.Quantity), qtyW) + rate(asciiOnly(m(it.Unit))) + padLeft(asciiOnly(m(it.Total)), amtW))
 			} else {
 				e.line(l)
 			}
@@ -229,11 +298,14 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 				mods = append(mods, mod.Name)
 			}
 		}
-		if len(mods) > 0 {
+		if len(mods) > 0 && st.AddOns {
 			for _, l := range wrapText(asciiOnly("+ "+strings.Join(mods, ", ")), nameW-2) {
 				e.line("  " + l)
 			}
 		}
+	}
+	if st.ItemCount {
+		e.line("Total items: " + strconv.Itoa(count))
 	}
 	if sac := str(gst["sac"]); sac != "" {
 		e.line("SAC " + sac + " (restaurant service)")
@@ -276,10 +348,18 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		e.pair("Round off", m(bill.Rounding))
 	}
 	e.rule('=').bold(true).size(1, 2).pair("TOTAL "+cur, m(bill.Total)).size(1, 1).bold(false)
-	if slices.ContainsFunc(bill.Payments, func(p paymentOut) bool { return !p.Voided }) {
+	if st.Savings && bill.DiscountAmount > 0 && !bill.Complimentary {
+		e.align(1).bold(true).line("You saved " + cur + " " + m(bill.DiscountAmount)).bold(false).align(0)
+	}
+	// Without the payment lines (bill design), a balance still due is shown all the same.
+	paid := slices.ContainsFunc(bill.Payments, func(p paymentOut) bool { return !p.Voided })
+	if paid && (st.Payments || bill.Balance > 0) {
 		e.rule('-')
 	}
 	for _, p := range bill.Payments {
+		if !st.Payments {
+			break
+		}
 		if p.Voided {
 			continue
 		}
@@ -294,12 +374,12 @@ func (s *Server) renderBill(ctx context.Context, restaurantID, orderID string, w
 		e.pair(label, m(p.Amount))
 	}
 	for _, p := range bill.Payments {
-		if !p.Voided && p.Method == "cash" && p.Tendered != nil && *p.Tendered > p.Amount {
+		if st.Payments && !p.Voided && p.Method == "cash" && p.Tendered != nil && *p.Tendered > p.Amount {
 			e.pair("Cash given", m(*p.Tendered))
 			e.pair("Change", m(*p.Tendered-p.Amount))
 		}
 	}
-	if bill.Balance > 0 && slices.ContainsFunc(bill.Payments, func(p paymentOut) bool { return !p.Voided }) {
+	if bill.Balance > 0 && paid {
 		e.bold(true).pair("Balance due", m(bill.Balance)).bold(false)
 	}
 	e.rule('-').align(1)
@@ -686,10 +766,41 @@ func (s *Server) savePrinter(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(r, &p); err != nil {
 		return err
 	}
+	id := r.PathValue("id")
+	// "Both" is one printer for bills and kitchen tickets: it is saved as two printers at the same address,
+	// one of each kind, so everything that picks printers by kind (and the apps' offline copies) works as before.
+	both := id == "" && p.Role == "both"
+	if both {
+		p.Role = "kitchen" // checked as the kitchen printer, which keeps its station
+	}
 	if err := s.checkPrinter(r.Context(), t, &p); err != nil {
 		return err
 	}
-	id := r.PathValue("id")
+	if both {
+		tx, err := s.DB.Begin(r.Context())
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(r.Context())
+		ids := []string{}
+		for _, role := range []string{"receipt", "kitchen"} {
+			station := p.StationID
+			if role == "receipt" {
+				station = nil
+			}
+			var pid string
+			if err := tx.QueryRow(r.Context(), `INSERT INTO printers (restaurant_id, branch_id, agent_id, name, role, address, width, station_id, auto_kot, auto_bill, open_drawer, copies)
+				VALUES ($1,$2::uuid,$3::uuid,$4,$5,$6,$7,$8::uuid,$9,$10,$11,$12) RETURNING id`,
+				t.RestaurantID, p.BranchID, p.AgentID, p.Name, role, p.Address, p.Width, station, p.AutoKot, p.AutoBill, p.OpenDrawer, p.Copies).Scan(&pid); err != nil {
+				return err
+			}
+			ids = append(ids, pid)
+		}
+		if err := tx.Commit(r.Context()); err != nil {
+			return err
+		}
+		return ok(w, map[string]any{"id": ids[0], "ids": ids})
+	}
 	if id == "" {
 		err := s.DB.QueryRow(r.Context(), `INSERT INTO printers (restaurant_id, branch_id, agent_id, name, role, address, width, station_id, auto_kot, auto_bill, open_drawer, copies)
 			VALUES ($1,$2::uuid,$3::uuid,$4,$5,$6,$7,$8::uuid,$9,$10,$11,$12) RETURNING id`,

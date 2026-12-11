@@ -1,11 +1,14 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { IconPlus } from "@/components/icons";
 import { useToast } from "@/components/toast";
-import { Badge, Banner, Button, Card, Dialog, Field, Input, Menu, PageHeader, Segmented, Select, SkeletonRows, Switch } from "@/components/ui";
+import { Badge, Banner, Button, Card, Dialog, Field, Input, Menu, PageHeader, Segmented, Select, Skeleton, SkeletonRows, Switch } from "@/components/ui";
 import { api, useApi, useFormError } from "@/lib/client";
 import { dateTime } from "@/lib/format";
 import { isDesktop } from "@/components/desktop";
+import { DEFAULT_KOT_STYLE, KotTicket, type KotStyle } from "@/components/kot-ticket";
+import type { Kot } from "@/lib/orders";
 
 interface Named { id: string; name: string }
 interface Found { address: string; name: string; kind: "windows" | "network" | "bluetooth" | "usb" }
@@ -47,26 +50,50 @@ export default function PrintersPage() {
               <tbody>
                 {loading && !data ? <SkeletonRows cols={6} rows={2} /> : data?.printers.length === 0 ? (
                   <tr><td colSpan={6} className="py-8 text-center text-muted">No printers yet.</td></tr>
-                ) : data?.printers.map((p) => (
+                ) : rows(data!.printers).map(({ p, other }) => {
+                  const bill = p.role === "receipt" ? p : other;
+                  const kitchen = p.role === "kitchen" ? p : other;
+                  const station = kitchen?.stationId ? data!.stations.find((s) => s.id === kitchen.stationId)?.name : null;
+                  return (
                   <tr key={p.id}>
                     <td><span className="font-medium text-heading">{p.name}</span><span className="block text-[12px] text-muted">{[many ? branch(p.branchId) : null, agentName(p.agentId) ? `via ${agentName(p.agentId)}` : "Prints once Restrodine for Windows or the Android app is open at this branch"].filter(Boolean).join(" · ")}</span></td>
-                    <td className="text-muted">{p.role === "receipt" ? "Bills" : `Kitchen${p.stationId ? ` · ${data.stations.find((s) => s.id === p.stationId)?.name ?? ""}` : ""}`}</td>
+                    <td className="text-muted">{bill && kitchen ? "Bills and kitchen tickets" : bill ? "Bills" : "Kitchen"}{station ? ` · ${station}` : ""}</td>
                     <td className="font-mono text-[13px] text-muted">{p.address}</td>
                     <td className="text-muted">{p.width === 32 ? "58 mm" : "80 mm"}</td>
-                    <td className="text-muted">{p.role === "kitchen" ? (p.autoKot ? "Every new ticket" : "On request") : [p.autoBill ? "Bill when paid" : "Bill on request", p.openDrawer ? "opens drawer" : null].filter(Boolean).join(", ")}{p.copies > 1 ? ` · ${p.copies} copies` : ""}</td>
+                    <td className="text-muted">{sentence([
+                      kitchen ? (kitchen.autoKot ? "every new ticket" : "tickets on request") : null,
+                      bill ? (bill.autoBill ? "bill when paid" : "bill on request") : null,
+                      bill?.openDrawer ? "opens drawer" : null,
+                    ])}{p.copies > 1 ? ` · ${p.copies} copies` : ""}</td>
                     <td className="r">
                       <Menu items={[
                         { label: "Print a test page", onSelect: () => void run(() => api(`/printers/${p.id}/test`, { method: "POST", body: {} }), "Test page sent") },
-                        { label: "Edit", onSelect: () => setEditing(p) },
-                        { label: "Remove", danger: true, onSelect: () => void run(() => api(`/printers/${p.id}`, { method: "DELETE" }), `${p.name} removed`) },
+                        ...(bill && kitchen ? [
+                          { label: "Edit bill settings", onSelect: () => setEditing(bill) },
+                          { label: "Edit kitchen settings", onSelect: () => setEditing(kitchen) },
+                          { label: "Stop printing bills on it", onSelect: () => void run(() => api(`/printers/${bill.id}`, { method: "DELETE" }), `${p.name} no longer prints bills`) },
+                          { label: "Stop printing kitchen tickets on it", onSelect: () => void run(() => api(`/printers/${kitchen.id}`, { method: "DELETE" }), `${p.name} no longer prints kitchen tickets`) },
+                        ] : [
+                          { label: "Edit", onSelect: () => setEditing(p) },
+                          // The same printer can print bills and kitchen tickets: it's added again for the other use.
+                          {
+                            label: p.role === "receipt" ? "Also print kitchen tickets on it" : "Also print bills on it",
+                            onSelect: () => void run(() => api("/printers", { method: "POST", body: { ...p, id: undefined, role: p.role === "receipt" ? "kitchen" : "receipt", stationId: null, autoKot: true, autoBill: false, openDrawer: true } }),
+                              p.role === "receipt" ? `${p.name} now prints kitchen tickets too` : `${p.name} now prints bills too`),
+                          },
+                        ]),
+                        { label: "Remove", danger: true, onSelect: () => void run(async () => { await api(`/printers/${p.id}`, { method: "DELETE" }); if (other) await api(`/printers/${other.id}`, { method: "DELETE" }); }, `${p.name} removed`) },
                       ]} />
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </Card>
+
+        <KotStyleCard />
 
         <Card flush title="Recent print jobs" actions={<Button onClick={() => void reload()}>Refresh</Button>}>
           <div className="overflow-x-auto">
@@ -170,9 +197,34 @@ function AgentDialog({ data, onClose }: { data: Data; onClose: () => void }) {
   );
 }
 
+/** ["every new ticket", "bill on request"] as "Every new ticket, bill on request". */
+function sentence(parts: (string | null)[]) {
+  const t = parts.filter(Boolean).join(", ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** One row per physical printer: a printer used for both bills and kitchen tickets is two printers, shown together. */
+function rows(printers: Printer[]) {
+  const done = new Set<string>();
+  const out: { p: Printer; other?: Printer }[] = [];
+  for (const p of printers) {
+    if (done.has(p.id)) continue;
+    const other = twin(printers, p);
+    done.add(p.id);
+    if (other) done.add(other.id);
+    out.push({ p, other });
+  }
+  return out;
+}
+
+/** The other half of a printer used for both bills and kitchen tickets: same branch, computer and address. */
+function twin(printers: Printer[], p: Printer) {
+  return printers.find((x) => x.id !== p.id && x.role !== p.role && x.branchId === p.branchId && x.agentId === p.agentId && x.address === p.address);
+}
+
 function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer | null; data: Data; onClose: () => void; onSaved: () => void }) {
   const isNew = !printer?.id;
-  const [f, setF] = useState<Omit<Printer, "id">>(printer ?? {
+  const [f, setF] = useState<Omit<Printer, "id" | "role"> & { role: Printer["role"] | "both" }>(printer ?? {
     branchId: data.branches[0]?.id ?? "", agentId: data.agents.find((a) => a.branchId === data.branches[0]?.id)?.id ?? null, name: "", role: "receipt", address: "", width: 48,
     stationId: null, autoKot: true, autoBill: false, openDrawer: true, copies: 1,
   });
@@ -211,9 +263,10 @@ function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer |
             <option value="phone-usb">USB, on an Android phone or tablet</option>
           </Select>
         </Field>
-        <Segmented label="Printer for" value={f.role} onChange={(v) => set({ role: v })} options={[{ value: "receipt", label: "Bills and cash drawer" }, { value: "kitchen", label: "Kitchen tickets" }]} />
+        <Segmented label="Printer for" value={f.role} onChange={(v) => set({ role: v })} options={[{ value: "receipt", label: "Bills and cash drawer" }, { value: "kitchen", label: "Kitchen tickets" }, ...(isNew ? [{ value: "both" as const, label: "Both" }] : [])]} />
+        {f.role === "both" && <p className="-mt-2 text-[13px] text-muted">One printer for bills and kitchen tickets. It shows twice in the list, once for each, so you can change or remove either.</p>}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field id="pr-name" label="Name" error={err.field("name")}><Input id="pr-name" value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder={f.role === "receipt" ? "Counter" : "Kitchen"} maxLength={60} autoFocus /></Field>
+          <Field id="pr-name" label="Name" error={err.field("name")}><Input id="pr-name" value={f.name} onChange={(e) => set({ name: e.target.value })} placeholder={f.role === "kitchen" ? "Kitchen" : "Counter"} maxLength={60} autoFocus /></Field>
           {via === "bt" || via === "phone-usb" ? (
             <Field id="pr-addr" label={via === "bt" ? "Bluetooth printer" : "Printer on the USB port"}
               hint={onDevice.length ? "Found by the Restrodine app on the print agent's computer, phone or tablet." : via === "bt" ? "Pair the printer in the Bluetooth settings of the Windows computer or phone, open the Restrodine app, then tap Search again." : "Plug the printer into the phone with an OTG cable, open the Restrodine app, then tap Search again."}
@@ -249,16 +302,17 @@ function PrinterDialog({ printer, data, onClose, onSaved }: { printer: Printer |
           )}
           <Field id="pr-width" label="Paper"><Select id="pr-width" value={f.width} onChange={(e) => set({ width: Number(e.target.value) as Printer["width"] })}><option value={48}>80 mm</option><option value={42}>80 mm, larger font</option><option value={32}>58 mm</option></Select></Field>
           <Field id="pr-copies" label="Copies"><Select id="pr-copies" value={f.copies} onChange={(e) => set({ copies: Number(e.target.value) })}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}</Select></Field>
-          {f.role === "kitchen" && data.stations.length > 0 && (
+          {f.role !== "receipt" && data.stations.length > 0 && (
             <Field id="pr-station" label="Station" hint="Only this station's tickets, or all of them.">
               <Select id="pr-station" value={f.stationId ?? ""} onChange={(e) => set({ stationId: e.target.value || null })}><option value="">Every ticket</option>{data.stations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select>
             </Field>
           )}
         </div>
         <div className="space-y-3 rounded-md bg-subtle px-4 py-3">
-          {f.role === "kitchen" ? (
+          {f.role !== "receipt" && (
             <Toggle label="Print every new ticket" hint="Including QR, kiosk and online orders, the moment they reach the kitchen." on={f.autoKot} set={(v) => set({ autoKot: v })} />
-          ) : (
+          )}
+          {f.role !== "kitchen" && (
             <>
               <Toggle label="Open the cash drawer on cash payments" hint="The drawer plugs into this printer." on={f.openDrawer} set={(v) => set({ openDrawer: v })} />
               <Toggle label="Print the bill when it's paid in full" hint="Otherwise bills print when someone presses Print bill." on={f.autoBill} set={(v) => set({ autoBill: v })} />
@@ -315,6 +369,89 @@ function FoundCard({ data, branch, onAdd, onReload }: { data: Data | null | unde
             ))}
           </tbody>
         </table>
+      </div>
+    </Card>
+  );
+}
+
+/** A made-up ticket for the preview, at a table or for takeaway. */
+function sampleKot(takeaway: boolean): Kot {
+  const line = (id: string, name: string, quantity: number, extra: Partial<Kot["items"][number]> = {}) => ({ id, kotId: "k", name, variant: null, modifiers: [], unitPrice: 0, quantity, note: null, lineTotal: 0, voided: false, ...extra });
+  return {
+    id: "sample", orderId: "o", branchId: "b", number: 14, orderNumber: 42, status: "new", stationId: null, station: "Tandoor",
+    table: takeaway ? null : "T4", type: takeaway ? "takeaway" : "dine_in", source: "pos", customerName: "Rahul", orderNote: "Less spicy, please",
+    createdAt: new Date().toISOString(), startedAt: null, readyAt: null,
+    items: [
+      line("1", "Paneer Tikka", 1, { modifiers: [{ name: "Extra mint chutney", price: 0 }] }),
+      line("2", "Butter Naan", 3),
+      line("3", "Dal Makhani", 1, { variant: "Half", note: "No cream" }),
+    ],
+  };
+}
+
+/** The look of kitchen tickets: what's on them, a token number, and the text at the top and bottom. */
+function KotStyleCard() {
+  const { data, reload } = useApi<{ style: KotStyle; restaurant: string }>("/kot-style");
+  const [f, setF] = useState<KotStyle | null>(null);
+  const [preview, setPreview] = useState<"table" | "takeaway">("table");
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const saved = data ? { ...DEFAULT_KOT_STYLE, ...data.style } : null;
+  const st = f ?? saved;
+  if (!st || !saved) return <Card title="Kitchen ticket style"><Skeleton className="h-72" /></Card>;
+  const set = (v: Partial<KotStyle>) => setF({ ...st, ...v });
+  const changed = JSON.stringify(st) !== JSON.stringify(saved);
+  async function save() {
+    setBusy(true);
+    try { await api("/kot-style", { method: "PUT", body: st }); toast("Kitchen ticket style saved"); setF(null); void reload(); }
+    catch (e) { toast((e as Error).message, "bad"); }
+    finally { setBusy(false); }
+  }
+  const shows: [keyof KotStyle, string, string][] = [
+    ["station", "Kitchen station", "Which station the ticket is for, like Tandoor."],
+    ["time", "Time sent", "When the ticket went to the kitchen."],
+    ["guest", "Guest's name", "When the order has one."],
+    ["covers", "Number of guests", "How many people at the table, when entered."],
+    ["sentBy", "Who sent it", "The waiter or cashier who sent the order."],
+    ["itemCount", "Total items", "How many items are on the ticket."],
+    ["orderNote", "Order note", "The note on the whole order."],
+    ["restaurant", "Restaurant name at the bottom", "Makes the ticket longer, easier to tear off and pin up."],
+  ];
+  return (
+    <Card title="Kitchen ticket style" description="Choose what kitchen tickets (KOTs) show. Every kitchen printer and the browser print use it. Bills have their own design."
+      actions={<div className="flex gap-2">
+        {changed && <Button onClick={() => setF(null)}>Discard</Button>}
+        <Button onClick={() => setF({ ...DEFAULT_KOT_STYLE })} disabled={JSON.stringify(st) === JSON.stringify(DEFAULT_KOT_STYLE)}>Use the standard ticket</Button>
+        <Button variant="primary" busy={busy} disabled={!changed} onClick={() => void save()}>Save</Button>
+      </div>}>
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="space-y-5">
+          <div className="space-y-1.5">
+            <Segmented label="Token number on kitchen tickets" value={st.token} onChange={(v) => set({ token: v })}
+              options={[{ value: "off", label: "No token" }, { value: "takeaway", label: "Takeaway and delivery" }, { value: "all", label: "Every order" }]} />
+            <p className="text-[13px] text-muted">The order number printed big on the ticket, so the kitchen knows which token the food is for. Tokens on the guest's bill are set in <Link href="/app/bill-design" className="text-brand hover:underline">Bill design</Link>.</p>
+          </div>
+          <Segmented label="Item size" value={st.itemSize} onChange={(v) => set({ itemSize: v })} options={[{ value: "large", label: "Large items" }, { value: "normal", label: "Normal items" }]} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="kot-header" label="Line at the top" hint="Optional, like KITCHEN COPY."><Input id="kot-header" value={st.header} maxLength={60} onChange={(e) => set({ header: e.target.value })} /></Field>
+            <Field id="kot-footer" label="Line at the bottom" hint="Optional, like Thank you!"><Input id="kot-footer" value={st.footer} maxLength={120} onChange={(e) => set({ footer: e.target.value })} /></Field>
+            <Field id="kot-feed" label="Blank space before the cut">
+              <Select id="kot-feed" value={st.feed} onChange={(e) => set({ feed: Number(e.target.value) })}>
+                {[0, 1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n === 0 ? "None" : `${n} line${n === 1 ? "" : "s"}`}</option>)}
+              </Select>
+            </Field>
+          </div>
+          <div className="space-y-3 rounded-md bg-subtle px-4 py-3">
+            <p className="text-[13px] font-medium text-heading">Show on the ticket</p>
+            {shows.map(([key, label, hint]) => <Toggle key={key} label={label} hint={hint} on={st[key] as boolean} set={(v) => set({ [key]: v })} />)}
+          </div>
+        </div>
+        <div className="space-y-3">
+          <Segmented label="Preview" value={preview} onChange={setPreview} options={[{ value: "table", label: "Table order" }, { value: "takeaway", label: "Takeaway" }]} />
+          <div className="rounded-md bg-subtle p-4">
+            <KotTicket kot={sampleKot(preview === "takeaway")} style={st} restaurant={data!.restaurant} sentBy="Ravi" covers={4} />
+          </div>
+        </div>
       </div>
     </Card>
   );

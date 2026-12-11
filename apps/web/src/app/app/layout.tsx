@@ -61,6 +61,7 @@ const GROUPS: NavGroup[] = [
       { href: "/app/order-standees", label: "Order standees", Icon: IconQr, show: (me) => can(me, "settings.manage") && has(me, "qr_menu", "qr_ordering") },
       { href: "/app/integrations", label: "Integrations", Icon: IconCard, show: (me) => can(me, "settings.manage") && takesOrders(me) },
       { href: "/app/printers", label: "Printers", Icon: IconPrint, show: (me) => can(me, "settings.manage") && takesOrders(me) },
+      { href: "/app/bill-design", label: "Bill design", Icon: IconReceipt, show: (me) => can(me, "settings.manage") && takesOrders(me) },
       { href: "/app/apps", label: "Apps", Icon: IconDownload, show: (me) => can(me, "settings.manage") && takesOrders(me) },
       { href: "/app/devices", label: "Tills", Icon: IconScreen, show: (me) => can(me, "settings.manage") && has(me, "multi_pos") },
       { href: "/app/domain", label: "Domain", Icon: IconGlobe, show: (me) => can(me, "settings.manage") && has(me, "custom_domain") },
@@ -116,7 +117,7 @@ function PlanPill({ me }: { me: Me | null }) {
 // address lands on the upgrade page instead of an error.
 const ORDER_PAGES: Record<string, string> = {
   "/app/pos": "pos", "/app/register": "pos", "/app/expenses": "pos", "/app/coupons": "pos", "/app/taxes": "pos", "/app/gst": "pos",
-  "/app/printers": "pos", "/app/integrations": "pos", "/app/apps": "pos", "/app/devices": "pos",
+  "/app/printers": "pos", "/app/bill-design": "pos", "/app/integrations": "pos", "/app/apps": "pos", "/app/devices": "pos",
   "/app/orders": "orders", "/app/ordering": "orders", "/app/kiosks": "orders", "/app/deliveries": "orders",
   "/app/kitchen": "kitchen", "/app/tables": "tables", "/app/reservations": "tables", "/app/waitlist": "tables",
   "/app/reports": "reports", "/app/today": "reports", "/app/accounting": "reports", "/app/customers": "reports", "/app/loyalty": "reports",

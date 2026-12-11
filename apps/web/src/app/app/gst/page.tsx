@@ -61,7 +61,7 @@ export default function GstPage() {
               <Field id="gstin" label="GSTIN" hint="Leave empty if you aren't registered. Bills then print as BILL." error={err.field("gstin")}>
                 <Input id="gstin" value={f.gstin} onChange={(e) => set("gstin", e.target.value.toUpperCase())} maxLength={15} className="font-mono uppercase" invalid={!!err.field("gstin")} />
               </Field>
-              <Field id="fssai" label="FSSAI licence number" hint="14 digits. Required on bills for food businesses." error={err.field("fssai")}>
+              <Field id="fssai" label="FSSAI licence number" hint="Optional. 14 digits; printed on bills when added." error={err.field("fssai")}>
                 <Input id="fssai" value={f.fssai} onChange={(e) => set("fssai", e.target.value.replace(/[^\d]/g, ""))} maxLength={14} inputMode="numeric" className="font-mono" invalid={!!err.field("fssai")} />
               </Field>
             </div>
@@ -86,11 +86,11 @@ export default function GstPage() {
           </div>
         </Card>
 
-        <Card title="What the bill shows" description="Required on a restaurant tax invoice in India.">
+        <Card title="What the bill shows" description="What a GST tax invoice from a restaurant in India shows, once you add a GSTIN.">
           <ul className="space-y-2.5 text-sm">
             {[
               ["Bill number", `Unique and in order for each GST registration, restarting every financial year. At most 16 characters.`],
-              ["GSTIN, legal name and FSSAI number", "From this page, for the branch that made the sale."],
+              ["GSTIN, legal name and FSSAI number", "From this page, for the branch that made the sale, when you have added them."],
               [`SAC ${data.sac}`, "The service code for restaurant service, printed on tax invoices."],
               ["CGST and SGST", "Each rate with the value it was charged on. Set rates in Taxes and bills."],
               ["Business guests", "Add their GSTIN on the POS (the GSTIN button on a ticket). The bill shows their name, GSTIN and place of supply."],

@@ -723,6 +723,16 @@ func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string)
 		o.Customer, o.Phone = nil, nil
 	}
 	qrURL, qrLabel := s.billQR(ctx, restaurantID, orderID, bs, o.Status, bill.Balance, re.Name)
+	// The bill design: the token (the order number, big) and the optional lines. The restaurant's phone
+	// isn't required on a bill, so it can be left off; everything the law asks for stays.
+	style := s.loadBillStyle(ctx, restaurantID)
+	token := 0
+	if tokenFor(style.Token, o.Table != nil) {
+		token = o.Number
+	}
+	if !style.Phone {
+		phone = nil
+	}
 	restaurant := map[string]any{"name": re.Name, "branch": re.Branch, "address": address, "phone": phone, "taxId": gstin, "country": re.Country, "timezone": re.Timezone}
 	// logo is the media file name for the thermal printer; the browser bill uses logoUrl. Both empty when the
 	// owner turned the logo off for bills or has none.
@@ -734,7 +744,7 @@ func (s *Server) billDocument(ctx context.Context, restaurantID, orderID string)
 		}
 	}
 	return map[string]any{
-		"docType": docType, "gst": gst, "printCount": g.Prints, "duplicate": g.Prints > 1, "logo": logo,
+		"docType": docType, "token": token, "style": style, "gst": gst, "printCount": g.Prints, "duplicate": g.Prints > 1, "logo": logo,
 		"restaurant": restaurant,
 		"order": map[string]any{"number": o.Number, "type": o.Type, "status": o.Status, "table": o.Table, "customerName": o.Customer, "customerPhone": o.Phone, "cashier": o.Cashier, "createdAt": o.CreatedAt,
 			"deliveryAddress": o.Address, "deliveryLandmark": o.Landmark, "driver": o.Driver},
