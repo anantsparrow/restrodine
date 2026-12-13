@@ -3,13 +3,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 
+	"restrodine/server/internal/catalog"
 	"restrodine/server/internal/config"
 	"restrodine/server/internal/db"
 )
@@ -36,28 +36,21 @@ func main() {
 	case "migrate":
 		fmt.Println("database is up to date")
 	case "seed":
+		// One full plan, sold yearly, with every feature. The menu-only plan ("digital-menu") comes from migration 0030.
 		type plan struct {
 			slug, name, desc string
-			monthly, yearly  int64
+			yearly           int64
 			trial            int
-			def              bool
 			features         []string
-			limits           map[string]int
 		}
-		core := []string{"menu", "qr_menu", "qr_ordering", "online_payments", "waiter_requests", "theme", "pos", "kot", "kitchen_display", "tables", "customers", "reports"}
-		growth := append(append([]string{}, core...), "reservations", "delivery", "cash_register", "expenses", "customer_display", "report_export", "inventory", "loyalty")
-		pro := append(append([]string{}, growth...), "multi_branch", "multi_kitchen", "multi_pos", "kiosk", "whatsapp", "sms", "custom_domain", "api", "ai_insights")
 		plans := []plan{
-			{"starter", "Starter", "For a single cafe or small restaurant.", 99900, 999900, 0, false, core, map[string]int{"branches": 1, "staff": 5, "menu_items": 150, "tables": 20}},
-			{"growth", "Growth", "For busy restaurants that take reservations and deliver.", 199900, 1999900, 14, true, growth, map[string]int{"branches": 1, "staff": 20, "menu_items": 500, "tables": 60}},
-			{"pro", "Pro", "For groups with several branches and kitchens.", 399900, 3999900, 0, false, pro, map[string]int{"branches": 10}},
+			{"restrodine", "Restrodine", "Everything to run a restaurant or cafe: billing, QR ordering, kitchen, printing, GST, stock, loyalty and reports.", 799900, 14, allFeatures()},
 		}
-		for i, p := range plans {
-			limits, _ := json.Marshal(p.limits)
+		for _, p := range plans {
 			tag, err := pool.Exec(ctx, `INSERT INTO plans (slug, name, description, currency, price_monthly, price_yearly, trial_days, features, limits, is_public, is_default, sort)
-				VALUES ($1,$2,$3,'INR',$4,$5,$6,$7,$8,true,$9,$10) ON CONFLICT (slug) DO NOTHING`, p.slug, p.name, p.desc, p.monthly, p.yearly, p.trial, p.features, limits, p.def, i)
+				VALUES ($1,$2,$3,'INR',NULL,$4,$5,$6,'{}',true,true,10) ON CONFLICT (slug) DO NOTHING`, p.slug, p.name, p.desc, p.yearly, p.trial, p.features)
 			fail(err)
-			fmt.Printf("%-8s %s\n", p.name, map[bool]string{true: "created", false: "exists, skipped"}[tag.RowsAffected() == 1])
+			fmt.Printf("%-10s %s\n", p.name, map[bool]string{true: "created", false: "exists, skipped"}[tag.RowsAffected() == 1])
 		}
 	case "admin:create":
 		if len(os.Args) < 4 {
@@ -93,4 +86,13 @@ func fail(err error) {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+// allFeatures is every feature key in the catalog, in catalog order.
+func allFeatures() []string {
+	keys := make([]string, 0, len(catalog.Features))
+	for _, f := range catalog.Features {
+		keys = append(keys, f.Key)
+	}
+	return keys
 }

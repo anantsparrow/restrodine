@@ -59,7 +59,9 @@ function UpgradeInner() {
             Your menu, QR codes and printed standees stay as they are. Nothing to set up again.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-line pt-5">
-            {cheapest && <p className="mr-auto text-sm text-muted">From <span className="text-lg font-semibold text-heading">{money(cheapest.m!, cheapest.p.currency)}</span> a month</p>}
+            {cheapest && (cheapest.p.priceMonthly == null && cheapest.p.priceYearly != null
+              ? <p className="mr-auto text-sm text-muted">From <span className="text-lg font-semibold text-heading">{money(cheapest.p.priceYearly, cheapest.p.currency)}</span> a year</p>
+              : <p className="mr-auto text-sm text-muted">From <span className="text-lg font-semibold text-heading">{money(cheapest.m!, cheapest.p.currency)}</span> a month</p>)}
             {payer
               ? <Link href="/app/billing"><Button variant="primary">See plans and upgrade</Button></Link>
               : <p className="text-sm text-muted">Ask the owner to upgrade from Billing.</p>}

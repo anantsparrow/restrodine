@@ -22,9 +22,15 @@ const FAQ: [string, string][] = [
 
 export default async function Landing() {
   const { plans: all } = await getPublicPlans();
-  const plans = [...all].sort((a, b) => (a.priceMonthly ?? 0) - (b.priceMonthly ?? 0));
+  // Cheapest first, comparing a yearly-only plan by a twelfth of its year.
+  const perMonth = (p: (typeof all)[number]) => p.priceMonthly ?? (p.priceYearly != null ? p.priceYearly / 12 : 0);
+  const plans = [...all].sort((a, b) => perMonth(a) - perMonth(b));
   const trial = plans.find((p) => p.isDefault)?.trialDays ?? 0;
-  const startsOn = (feature: string | null) => (feature === null ? plans[0]?.name : plans.find((p) => p.features.includes(feature))?.name) ?? null;
+  // Plans that run the restaurant (billing), not the menu-only plan. With one such plan every feature is in it,
+  // so the feature list doesn't name a plan on each line.
+  const full = plans.filter((p) => p.features.includes("pos"));
+  const startsOn = (feature: string | null) =>
+    full.length < 2 ? null : (feature === null ? full[0]?.name : full.find((p) => p.features.includes(feature))?.name) ?? null;
 
   return (
     <>
@@ -56,8 +62,8 @@ export default async function Landing() {
       <section id="features" className="scroll-mt-16 border-b border-line bg-[#eef1f0]">
         <div className="mx-auto max-w-[1160px] px-6 py-24">
           <div className="flex flex-wrap items-end justify-between gap-6">
-            <h2 className="max-w-[560px] text-[34px] leading-[1.1] font-semibold tracking-[-0.025em] text-heading">Everything in it, and the plan each part comes with.</h2>
-            {plans.length > 0 && <Link href="/pricing" className="text-[15px] font-medium text-heading underline decoration-line-strong underline-offset-4 hover:decoration-heading">Compare plans in detail</Link>}
+            <h2 className="max-w-[560px] text-[34px] leading-[1.1] font-semibold tracking-[-0.025em] text-heading">{full.length < 2 ? "Everything in it, in one plan." : "Everything in it, and the plan each part comes with."}</h2>
+            {plans.length > 0 && <Link href="/pricing" className="text-[15px] font-medium text-heading underline decoration-line-strong underline-offset-4 hover:decoration-heading">{full.length < 2 ? "See pricing" : "Compare plans in detail"}</Link>}
           </div>
           <div className="mt-12 grid gap-x-16 gap-y-12 rounded-2xl bg-bg px-8 py-10 shadow-[0_1px_2px_rgb(20_30_28/0.06)] ring-1 ring-[#dfe4e3] sm:px-12 md:grid-cols-2">
             {MENU.map((sec) => (
@@ -88,16 +94,16 @@ export default async function Landing() {
       {plans.length > 0 && (
         <section id="pricing" className="scroll-mt-16 border-b border-line">
           <div className="mx-auto max-w-[1160px] px-6 py-24">
-            <h2 className="text-[34px] leading-[1.1] font-semibold tracking-[-0.025em] text-heading">One monthly price per restaurant.</h2>
+            <h2 className="text-[34px] leading-[1.1] font-semibold tracking-[-0.025em] text-heading">{plans.some((p) => p.priceMonthly != null) ? "One monthly price per restaurant." : "One yearly price per restaurant."}</h2>
             <p className="mt-3 max-w-[520px] text-[16px] text-muted">Every member of staff, phone and tablet is included.</p>
-            <div className="mt-12 grid border-y border-line md:grid-cols-3 md:divide-x md:divide-line">
+            <div className={`mt-12 grid border-y border-line md:divide-x md:divide-line ${plans.length >= 3 ? "md:grid-cols-3" : plans.length === 2 ? "md:grid-cols-2" : ""}`}>
               {plans.map((p) => (
                 <div key={p.id} className="border-b border-line py-8 last:border-b-0 md:border-b-0 md:px-8 md:first:pl-0 md:last:pr-0">
                   <p className="text-[17px] font-semibold text-heading">{p.name}</p>
                   <p className="mt-1 min-h-[40px] text-[14px] leading-snug text-muted">{p.description}</p>
                   <p className="mt-6 flex items-baseline gap-1.5">
-                    <span className="text-[34px] font-semibold tracking-[-0.03em] text-heading tabular-nums">{p.priceMonthly != null ? money(p.priceMonthly, p.currency) : "Ask us"}</span>
-                    {p.priceMonthly != null && <span className="text-[14px] text-muted">a month</span>}
+                    <span className="text-[34px] font-semibold tracking-[-0.03em] text-heading tabular-nums">{p.priceMonthly != null ? money(p.priceMonthly, p.currency) : p.priceYearly != null ? money(p.priceYearly, p.currency) : "Ask us"}</span>
+                    {p.priceMonthly != null ? <span className="text-[14px] text-muted">a month</span> : p.priceYearly != null && <span className="text-[14px] text-muted">a year</span>}
                   </p>
                   <Link href="/signup" className={`mt-6 inline-flex h-10 items-center rounded-lg px-4 text-[14px] font-medium ${p.isDefault ? "bg-brand text-brand-ink hover:bg-brand-hover" : "bg-bg text-heading ring-1 ring-line-strong hover:bg-subtle"}`}>
                     {p.trialDays > 0 ? `Try ${p.name} free for ${p.trialDays} days` : `Choose ${p.name}`}
