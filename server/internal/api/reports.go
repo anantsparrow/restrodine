@@ -332,7 +332,7 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request) error {
 	wh, args := sc.where(sc.From, sc.To)
 	tz := sc.Timezone
 	var head []string
-	var sql string
+	var sql, totalSQL string // totalSQL: one "Total" row under the data, same columns
 	switch kind {
 	case "bills":
 		head = []string{"Bill no", "Date", "Time", "Branch", "Order", "Type", "Source", "Table", "Guests", "Customer", "Phone", "Items", "Discount", "Service charge", "Delivery", "Packaging", "Tax", "Rounding", "Total", "Paid", "Payment", "Status", "Staff"}
@@ -340,31 +340,47 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request) error {
 			coalesce(o.table_name,''), CASE WHEN o.covers > 0 THEN o.covers::text ELSE '' END, coalesce(o.customer_name,''), coalesce(o.customer_phone,''), MONEY(o.subtotal), MONEY(o.discount_amount), MONEY(o.service_charge), MONEY(o.delivery_fee), MONEY(o.packaging), MONEY(o.tax_total), MONEY(o.rounding), MONEY(o.total), MONEY(o.paid_amount),
 			coalesce(o.payment_method,''), o.payment_status, coalesce(u.name,'')
 			FROM orders o JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=o.created_by WHERE ` + wh + ` ORDER BY o.billed_at`
+		totalSQL = `SELECT 'Total', count(*)::text || ' bills', '', '', '', '', '', '', coalesce(sum(o.covers),0)::text, '', '', MONEY(coalesce(sum(o.subtotal),0)::bigint), MONEY(coalesce(sum(o.discount_amount),0)::bigint),
+			MONEY(coalesce(sum(o.service_charge),0)::bigint), MONEY(coalesce(sum(o.delivery_fee),0)::bigint), MONEY(coalesce(sum(o.packaging),0)::bigint), MONEY(coalesce(sum(o.tax_total),0)::bigint), MONEY(coalesce(sum(o.rounding),0)::bigint),
+			MONEY(coalesce(sum(o.total),0)::bigint), MONEY(coalesce(sum(o.paid_amount),0)::bigint), '', '', '' FROM orders o WHERE ` + wh
 	case "items":
 		head = []string{"Item", "Size", "Quantity", "Sales", "Bills"}
 		sql = `SELECT i.name, coalesce(i.variant,''), sum(i.quantity)::text, MONEY(sum(i.line_total)::bigint), count(DISTINCT o.id)::text FROM order_items i JOIN orders o ON o.id=i.order_id
 			WHERE i.voided_at IS NULL AND ` + wh + ` GROUP BY 1,2 ORDER BY sum(i.line_total) DESC`
+		// Bills counts each bill once, not the column's sum: one bill has many items.
+		totalSQL = `SELECT 'Total', '', coalesce(sum(i.quantity),0)::text, MONEY(coalesce(sum(i.line_total),0)::bigint), count(DISTINCT o.id)::text FROM order_items i JOIN orders o ON o.id=i.order_id
+			WHERE i.voided_at IS NULL AND ` + wh
 	case "taxes":
 		head = []string{"Tax", "Rate %", "Taxable value", "Tax", "Bills"}
 		sql = `SELECT x.name, trim_scale(x.rate_bp/100.0)::text, MONEY(sum(x.base)::bigint), MONEY(sum(x.amount)::bigint), count(DISTINCT x.order_id)::text FROM order_taxes x JOIN orders o ON o.id=x.order_id
 			WHERE ` + wh + ` GROUP BY x.name, x.rate_bp ORDER BY 1, x.rate_bp`
+		// Taxable value is left out: CGST and SGST lines share one base, so its sum would count it twice.
+		totalSQL = `SELECT 'Total', '', '', MONEY(coalesce(sum(x.amount),0)::bigint), count(DISTINCT x.order_id)::text FROM order_taxes x JOIN orders o ON o.id=x.order_id WHERE ` + wh
 	case "payments":
 		head = []string{"Date", "Time", "Branch", "Bill no", "Order", "Kind", "Method", "Amount", "Reference", "Taken by", "Voided"}
 		sql = `SELECT to_char(p.created_at AT TIME ZONE '` + tz + `','YYYY-MM-DD'), to_char(p.created_at AT TIME ZONE '` + tz + `','HH24:MI'), b.name, coalesce(o.bill_no,''), o.number::text, p.kind, p.method, MONEY(p.amount),
 			coalesce(p.reference,''), coalesce(u.name,''), CASE WHEN p.voided_at IS NULL THEN '' ELSE 'yes' END
 			FROM order_payments p JOIN orders o ON o.id=p.order_id JOIN branches b ON b.id=o.branch_id LEFT JOIN users u ON u.id=p.created_by
 			WHERE o.restaurant_id=$1 AND p.created_at >= $2 AND p.created_at < $3 AND ($4::uuid[] IS NULL OR o.branch_id = ANY($4)) ORDER BY p.created_at`
+		// Net received: refunds are stored negative, voided payments don't count.
+		totalSQL = `SELECT 'Total', '', '', '', '', '', '', MONEY(coalesce(sum(p.amount) FILTER (WHERE p.voided_at IS NULL),0)::bigint), '', '', ''
+			FROM order_payments p JOIN orders o ON o.id=p.order_id
+			WHERE o.restaurant_id=$1 AND p.created_at >= $2 AND p.created_at < $3 AND ($4::uuid[] IS NULL OR o.branch_id = ANY($4))`
 	case "daily":
 		head = []string{"Date", "Bills", "Guests", "Items", "Discounts", "Service charge", "Delivery", "Packaging", "Tax", "Rounding", "Net sales"}
 		sql = `SELECT to_char(o.billed_at AT TIME ZONE '` + tz + `','YYYY-MM-DD'), count(*)::text, coalesce(sum(o.covers),0)::text, MONEY(sum(o.subtotal)::bigint), MONEY(sum(o.discount_amount)::bigint), MONEY(sum(o.service_charge)::bigint),
 			MONEY(sum(o.delivery_fee)::bigint), MONEY(sum(o.packaging)::bigint), MONEY(sum(o.tax_total)::bigint), MONEY(sum(o.rounding)::bigint), MONEY(sum(o.total)::bigint) FROM orders o WHERE ` + wh + ` GROUP BY 1 ORDER BY 1`
+		totalSQL = `SELECT 'Total', count(*)::text, coalesce(sum(o.covers),0)::text, MONEY(coalesce(sum(o.subtotal),0)::bigint), MONEY(coalesce(sum(o.discount_amount),0)::bigint), MONEY(coalesce(sum(o.service_charge),0)::bigint),
+			MONEY(coalesce(sum(o.delivery_fee),0)::bigint), MONEY(coalesce(sum(o.packaging),0)::bigint), MONEY(coalesce(sum(o.tax_total),0)::bigint), MONEY(coalesce(sum(o.rounding),0)::bigint), MONEY(coalesce(sum(o.total),0)::bigint) FROM orders o WHERE ` + wh
 	}
 	// MONEY() writes minor units as a decimal amount for the restaurant's currency.
 	digits := 2
 	if d, ok := currencyDigits[t.Currency]; ok {
 		digits = d
 	}
-	sql = strings.ReplaceAll(sql, "MONEY(", fmt.Sprintf("rd_money(%d, ", digits))
+	money := fmt.Sprintf("rd_money(%d, ", digits)
+	sql = strings.ReplaceAll(sql, "MONEY(", money)
+	totalSQL = strings.ReplaceAll(totalSQL, "MONEY(", money)
 	rows, err := s.DB.Query(ctx, sql, args...)
 	if err != nil {
 		return err
@@ -376,6 +392,25 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	cw := csv.NewWriter(w)
 	_ = cw.Write(head)
+	if err := writeCSVRows(cw, rows); err != nil {
+		return err
+	}
+	rows.Close()
+	// The Total row: same filters as the rows above, so it always matches them.
+	trows, err := s.DB.Query(ctx, totalSQL, args...)
+	if err != nil {
+		return err
+	}
+	defer trows.Close()
+	if err := writeCSVRows(cw, trows); err != nil {
+		return err
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+// writeCSVRows writes every row as text; a cell starting with = + or @ gets a ' so spreadsheets don't run it.
+func writeCSVRows(cw *csv.Writer, rows pgx.Rows) error {
 	for rows.Next() {
 		vals, err := rows.Values()
 		if err != nil {
@@ -394,11 +429,7 @@ func (s *Server) exportReport(w http.ResponseWriter, r *http.Request) error {
 		}
 		_ = cw.Write(rec)
 	}
-	cw.Flush()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	return cw.Error()
+	return rows.Err()
 }
 
 var currencyDigits = map[string]int{"JPY": 0, "KRW": 0, "VND": 0, "BHD": 3, "KWD": 3, "OMR": 3, "JOD": 3}
