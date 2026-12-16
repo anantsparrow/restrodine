@@ -15,6 +15,11 @@ import { fileURLToPath } from "node:url";
 
 const NODE_MOBILE = "v18.20.4";
 const NODE_MOBILE_SHA256 = "bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af"; // the release file first fetched, 2026-12-10
+// nodejs-mobile's own libnode.so is built --with-intl=none: no Intl and no \p{...} regexes, so the screens
+// (Next.js) can't load. This one is the same v18.20.4 source built --with-intl=full-icu (NDK r24, API 24,
+// arm64; recipe in apps/android/README.md). Headers still come from the release zip above.
+const LIBNODE_ICU_URL = "https://github.com/anantsparrow/restrodine/releases/download/libnode-v18.20.4-icu/libnode-v18.20.4-icu-arm64.so.gz";
+const LIBNODE_ICU_SHA256 = "38d727aac14112157c24f235216f6ffbdcd1184a177d3b944a493e185b9cd71a";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const android = resolve(here, "..");
@@ -37,9 +42,14 @@ if (step("libnode")) {
   const tmp = join(work, "libnode-unzip");
   rmSync(tmp, { recursive: true, force: true });
   sh("unzip", ["-q", zip, "-d", tmp]);
-  const lib = find(tmp, (f) => f.endsWith("bin/arm64-v8a/libnode.so"));
+  const icuGz = join(work, "libnode-v18.20.4-icu-arm64.so.gz");
+  if (!existsSync(icuGz)) sh("curl", ["-fL", "--retry", "3", "-o", icuGz, LIBNODE_ICU_URL]);
+  const icuGot = await sha256(icuGz);
+  if (icuGot !== LIBNODE_ICU_SHA256) throw new Error(`libnode (ICU) download doesn't match: ${icuGot}`);
+  const lib = join(work, "libnode.so");
+  execFileSync("sh", ["-c", `gunzip -c "${icuGz}" > "${lib}"`]);
   const hdr = find(tmp, (f) => f.endsWith("include/node/node.h"));
-  if (!lib || !hdr) throw new Error("nodejs-mobile archive: libnode.so or node.h not found");
+  if (!hdr) throw new Error("nodejs-mobile archive: libnode.so or node.h not found");
   const dest = join(app, "libnode");
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(join(dest, "bin", "arm64-v8a"), { recursive: true });

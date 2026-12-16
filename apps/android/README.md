@@ -32,3 +32,14 @@ and `gradle assembleRelease` builds, with an Android SDK, NDK 27 and JDK 17.
 Signing: phones only install an update signed with the same key as the installed app. The release key is
 kept off GitHub as well as in the repository secrets `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. Never replace it.
+
+## Node with Intl (libnode.so)
+
+nodejs-mobile's released `libnode.so` is built `--with-intl=none`: no `Intl` (money and dates) and no `\p{...}`
+regular expressions, so the screens can't start on a phone ("Invalid property name in character class").
+The app uses the same nodejs-mobile v18.20.4 source built with full ICU instead:
+`scripts/build-libnode-icu.sh`, run in an `ubuntu:22.04` linux/amd64 container with `/work` (a volume) and
+`/out` mounted, about 2.5 hours under emulation on an Apple Silicon Mac. The result is gzipped and attached
+to the GitHub release `libnode-v18.20.4-icu`; `stage.mjs` downloads it and checks its sha256.
+
+Test every APK on an emulator before giving it out: `emulator -avd rdtest`, `adb install -r`, `adb logcat -s RestrodineNode Restrodine`.
