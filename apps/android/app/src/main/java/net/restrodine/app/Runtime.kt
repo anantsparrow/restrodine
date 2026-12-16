@@ -100,16 +100,29 @@ object Runtime {
             Os.setenv("HOME", files.absolutePath, true)
             set(Phase.STARTING, "Opening the restaurant on this phone…")
             Thread({
-                val code = NodeBridge.startNode(arrayOf("node", File(bundle, "runtime/main.mjs").absolutePath, configFile.absolutePath))
-                // Node can't be started twice in one process: start the app again from scratch.
-                Log.e(TAG, "node exited $code")
-                android.os.Process.killProcess(android.os.Process.myPid())
+                val wasReady: Boolean
+                try {
+                    val code = NodeBridge.startNode(arrayOf("node", File(bundle, "runtime/main.mjs").absolutePath, configFile.absolutePath))
+                    Log.e(TAG, "node exited $code")
+                    wasReady = phase == Phase.READY
+                    if (!wasReady) set(Phase.FAILED, "The app stopped while starting (code $code).")
+                } catch (e: Throwable) {
+                    // e.g. a native library missing from the APK: say so on screen instead of closing the app.
+                    Log.e(TAG, "node failed", e)
+                    File(logs, "crash.txt").writeText(Log.getStackTraceString(e))
+                    set(Phase.FAILED, e.message ?: e.toString())
+                    return@Thread
+                }
+                // Node can't be started twice in one process. Once it had been running, start the app again
+                // from scratch (the service is sticky); while starting, the screen shows the error and Try again.
+                if (wasReady) android.os.Process.killProcess(android.os.Process.myPid())
             }, "restrodine-node").apply { isDaemon = true }.start()
         }
 
         // The database comes first: the engine sets itself up in it.
         val deadline = System.currentTimeMillis() + 180_000
         while (true) {
+            if (phase == Phase.FAILED) return // Node didn't start: its error is already on screen
             val h = getJson("$ORIGIN/__app/health")
             if (h?.optBoolean("database") == true) break
             if (System.currentTimeMillis() > deadline) throw IllegalStateException("The local database didn't start. ${h?.optString("databaseError") ?: ""}".trim())

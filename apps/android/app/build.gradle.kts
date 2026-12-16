@@ -25,7 +25,14 @@ android {
         versionCode = appVersionCode
         versionName = appVersion
         ndk { abiFilters += listOf("arm64-v8a") }
-        externalNativeBuild { cmake { cppFlags += listOf("-std=c++17") } }
+        externalNativeBuild {
+            cmake {
+                cppFlags += listOf("-std=c++17")
+                // libnode.so (nodejs-mobile) needs libc++_shared.so. The default (c++_static) leaves it out of
+                // the APK, and the app closes the moment it starts on every phone (0.1.0 to 0.1.3).
+                arguments += listOf("-DANDROID_STL=c++_shared")
+            }
+        }
     }
 
     signingConfigs {
