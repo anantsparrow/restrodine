@@ -104,8 +104,14 @@ object Web {
         val js = """
             (function () {
               if (window.restrodineDesktop) return;
-              var KEY = ${org.json.JSONObject.quote(Runtime.appKey)};
-              function call(p, m) { return fetch(p, { method: m || "GET", headers: { "X-App-Key": KEY } }).then(function (r) { return r.json(); }); }
+              // The key is asked for on each call: this script is made when the screen opens, before the app has one.
+              function key() { try { return RestrodineAndroid.appKey(); } catch (e) { return ""; } }
+              function call(p, m) {
+                return fetch(p, { method: m || "GET", headers: { "X-App-Key": key() } }).then(function (r) {
+                  if (!r.ok) throw new Error("app status " + r.status);
+                  return r.json();
+                });
+              }
               var listeners = [], last = "";
               setInterval(function () {
                 if (!listeners.length) return;
@@ -153,6 +159,10 @@ object Web {
 
 /** What the pages can ask of the app. */
 class AndroidBridge(private val activity: Activity, private val view: WebView) {
+    /** The key for the app's own calls (/__app/...), made when the app starts. */
+    @JavascriptInterface
+    fun appKey(): String = Runtime.appKey
+
     @JavascriptInterface
     fun print(title: String) {
         activity.runOnUiThread {

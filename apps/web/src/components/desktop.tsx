@@ -63,8 +63,10 @@ export function useDesktopStatus() {
   useEffect(() => {
     const d = window.restrodineDesktop;
     if (!d) return;
-    void d.status().then(setS);
-    return d.onStatus(setS);
+    // Only a real status: an error answer ({ error }) has none of its fields and would break the header.
+    const take = (st: DesktopStatus | null) => { if (st && typeof st.mode === "string" && Array.isArray(st.failed)) setS(st); };
+    d.status().then(take).catch(() => {});
+    return d.onStatus(take);
   }, []);
   return s;
 }
