@@ -111,7 +111,8 @@ class MainActivity : ComponentActivity() {
                 if (!loaded) { loaded = true; web.loadUrl(Runtime.ORIGIN + "/app") }
             }
             Runtime.Phase.FAILED -> {
-                coverText.text = "Restrodine couldn't start on this phone.\n\n${Runtime.message}"
+                coverText.text = "Restrodine couldn't start on this phone.\n\n${Runtime.message.take(700)}"
+                coverText.setTextIsSelectable(true)
                 retry.visibility = View.VISIBLE
                 cover.visibility = View.VISIBLE
             }

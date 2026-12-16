@@ -150,9 +150,18 @@ object Runtime {
         Thread({ superviseEngine(exe, env, File(logs, "engine.log"), files) }, "restrodine-engine").apply { isDaemon = true }.start()
 
         set(Phase.STARTING, "Starting Restrodine…")
-        val ready = System.currentTimeMillis() + 120_000
-        while (getJson("$ORIGIN/__app/status") == null) {
-            if (System.currentTimeMillis() > ready) throw IllegalStateException("Restrodine didn't start on this phone.")
+        // Ready only when the screens answer: opening the page before that showed an error and stayed there.
+        val ready = System.currentTimeMillis() + 180_000
+        while (true) {
+            if (phase == Phase.FAILED) return
+            val h = getJson("$ORIGIN/__app/health")
+            if (h?.optBoolean("screens") == true) break
+            val err = h?.optString("screensError").orEmpty()
+            if (err.isNotEmpty() || System.currentTimeMillis() > ready) {
+                val errs = h?.optJSONArray("errors")
+                val last = if (errs != null && errs.length() > 0) errs.optString(errs.length() - 1) else ""
+                throw IllegalStateException("The screens didn't start. ${err.ifEmpty { last }}".trim())
+            }
             Thread.sleep(300)
         }
         set(Phase.READY)

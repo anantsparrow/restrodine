@@ -32,8 +32,16 @@ function log(...args) {
   logStream.write(line + "\n");
   console.log(line);
 }
-process.on("uncaughtException", (e) => log("uncaught", e.stack || String(e)));
-process.on("unhandledRejection", (e) => log("unhandled", e?.stack || String(e)));
+// The last errors, so the app can show them on screen when something doesn't start (no logcat on a customer's phone).
+const recentErrors = [];
+function noteError(kind, e) {
+  const text = `${kind}: ${e?.stack || String(e)}`;
+  log(text);
+  recentErrors.push(text.split("\n").slice(0, 6).join("\n"));
+  if (recentErrors.length > 5) recentErrors.shift();
+}
+process.on("uncaughtException", (e) => noteError("uncaught", e));
+process.on("unhandledRejection", (e) => noteError("unhandled", e));
 
 function getJSON(url, { headers = {}, timeout = 5000, method = "GET", body } = {}) {
   return new Promise((resolve, reject) => {
@@ -87,7 +95,30 @@ function startScreens() {
     NEXT_TELEMETRY_DISABLED: "1",
   });
   // Next's own server, in this process (it changes the working folder to its own).
-  import(pathToFileURL(path.join(cfg.webDir, "server.js")).href).catch((e) => log("screens failed", e.stack || e.message));
+  const t0 = Date.now();
+  import(pathToFileURL(path.join(cfg.webDir, "server.js")).href).catch((e) => { screens.error = e.message; noteError("screens failed", e); });
+  // Ready once it answers: on a phone it takes a few seconds, longer on the first start.
+  const poll = setInterval(() => {
+    const req = http.get({ host: "127.0.0.1", port: cfg.webPort, path: "/__rd_ping", timeout: 2000 }, (res) => {
+      res.resume();
+      if (!screens.ready) { screens.ready = true; log(`screens ready in ${Date.now() - t0} ms`); }
+      clearInterval(poll);
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => {});
+  }, 500);
+}
+const screens = { ready: false, error: "" };
+
+// Shown in the app instead of an error while the screens are still starting: it reloads itself.
+function startingPage(res) {
+  const failed = screens.error || (!screens.ready && recentErrors.length ? recentErrors[recentErrors.length - 1] : "");
+  const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+  res.writeHead(503, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "2" });
+  res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="2">
+<title>Restrodine</title><body style="margin:0;font:15px system-ui,sans-serif;color:#1d2b2a;background:#f7f6f2;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box">
+<div><div style="font-size:24px;font-weight:600">Restrodine</div><p style="color:#5b6b69">Starting Restrodine on this phone…</p>
+${failed ? `<pre style="text-align:left;white-space:pre-wrap;font-size:11px;color:#8a2c22;max-width:560px">${esc(failed)}</pre>` : ""}</div>`);
 }
 
 // ------------------------------------------------------------------ online / offline
@@ -290,7 +321,7 @@ function cacheMedia(req, res, target) {
 async function appRoute(req, res) {
   if (req.headers["x-app-key"] !== cfg.appKey) return sendJSON(res, 403, { error: "forbidden" });
   const p = req.url.split("?")[0];
-  if (p === "/__app/health") return sendJSON(res, 200, { database: dbState.ready, databaseError: dbState.error, mode: state.mode });
+  if (p === "/__app/health") return sendJSON(res, 200, { database: dbState.ready, databaseError: dbState.error, mode: state.mode, screens: screens.ready, screensError: screens.error, errors: recentErrors });
   if (p === "/__app/status") return sendJSON(res, 200, appStatus());
   if (p === "/__app/sync" && req.method === "POST") {
     try {
@@ -310,7 +341,9 @@ function route(req, res) {
   if (req.url.startsWith("/__app/")) return void appRoute(req, res);
   noteSession(req);
   if (!req.url.startsWith("/api/") && req.url !== "/api") {
-    return forward(req, res, `http://127.0.0.1:${cfg.webPort}${req.url}`, { keepHost: true });
+    const page = req.method === "GET" && /text\/html/.test(req.headers.accept || "");
+    if (page && !screens.ready) return startingPage(res);
+    return forward(req, res, `http://127.0.0.1:${cfg.webPort}${req.url}`, { keepHost: true, onNetworkError: page ? () => startingPage(res) : undefined });
   }
   const rest = req.url.slice(4) || "/";
   if (rest.startsWith("/__edge")) return sendJSON(res, 404, { error: { code: "not_found", message: "Not found." } });
