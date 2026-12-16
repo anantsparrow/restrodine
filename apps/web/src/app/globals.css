@@ -1,4 +1,9 @@
 @import "tailwindcss";
+/* "app:" styles apply only inside the Restrodine Android app (the html element carries data-app="android",
+   set before the first paint by the script in the root layout). The website and the Windows app never match it. */
+@custom-variant app (&:where([data-app="android"], [data-app="android"] *));
+/* While the Android app's keyboard is up, the bottom tabs step aside instead of riding on top of it. */
+[data-app="android"] body:has(:is(input:not([type="checkbox"], [type="radio"]), textarea, [contenteditable="true"]):focus) .rd-tabs { display: none; }
 
 /* Restrodine, same system as SparrowCodes: white surfaces, hairline dividers, native type, one brand blue for actions.
    Layout rule: page title, stat labels and the first table column share one left edge. 8px spacing scale. */

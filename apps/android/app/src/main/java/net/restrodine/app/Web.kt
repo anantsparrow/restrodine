@@ -18,10 +18,32 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.View
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
+
+/**
+ * Android 15 draws apps edge to edge, under the status bar and the navigation bar. Restrodine's screens
+ * start below the status bar, end above the navigation bar, and shrink above the keyboard, on a white bar
+ * with dark status icons.
+ */
+fun fitSystemBars(activity: Activity, root: View) {
+    root.setBackgroundColor(android.graphics.Color.WHITE)
+    WindowCompat.getInsetsController(activity.window, root).apply {
+        isAppearanceLightStatusBars = true
+        isAppearanceLightNavigationBars = true
+    }
+    ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+        val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+        v.setPadding(b.left, b.top, b.right, b.bottom)
+        WindowInsetsCompat.CONSUMED
+    }
+}
 
 /**
  * What every Restrodine WebView shares: settings, and the rule that nothing leaves the app.

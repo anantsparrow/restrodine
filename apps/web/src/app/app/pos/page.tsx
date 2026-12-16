@@ -201,6 +201,8 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
   const [change, setChange] = useState(0);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [lines, setLines] = useState<NewLine[]>([]);
+  // Android phones: the ticket is a panel that slides up over the menu ("View ticket").
+  const [sheet, setSheet] = useState(false);
   const [cat, setCat] = useState<string>("all");
   const [q, setQ] = useState("");
   // Dish photos on the tiles, on or off for this device: a busy counter may want more dishes on screen.
@@ -416,7 +418,7 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
   }, [order]);
 
   return (
-    <div className="-mx-6 -my-8 flex h-[calc(100dvh-56px)] min-h-[560px] lg:-mx-8">
+    <div className="-mx-6 -my-8 flex h-[calc(100dvh-56px)] min-h-[560px] lg:-mx-8 max-lg:app:-mx-4 max-lg:app:-mt-5 max-lg:app:-mb-28 max-lg:app:h-[calc(100dvh-128px)] max-lg:app:min-h-0">
       {/* menu */}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-2 border-b border-line bg-bg px-4 py-3">
@@ -424,11 +426,11 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
           <label className="flex h-9 max-w-[360px] flex-1 items-center gap-2 rounded-md bg-subtle px-3 ring-1 ring-line focus-within:ring-2 focus-within:ring-brand">
             <IconSearch className="text-muted" />
             <input ref={search} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={searchKey} placeholder="Search name or code · 2*code for two" className="h-full w-full bg-transparent text-sm outline-none placeholder:text-faint" aria-label="Search items" />
-            <kbd className="rounded border border-line-strong px-1 text-[11px] text-muted">/</kbd>
+            <kbd className="rounded border border-line-strong px-1 text-[11px] text-muted max-lg:app:hidden">/</kbd>
           </label>
           {parsed.qty > 1 && <span className="rounded-md bg-brand-soft px-2 py-1 text-[13px] font-medium text-heading">{parsed.qty} ×</span>}
           {anyPhoto && <Button variant="ghost" className="ml-auto" onClick={togglePhotos} aria-pressed={!photosOff} title="Show or hide dish photos on this device">{photosOff ? "Show photos" : "Hide photos"}</Button>}
-          <Button variant="ghost" className={`${anyPhoto ? "" : "ml-auto "}hidden xl:inline-flex`} onClick={() => setKeysHelp(true)} title="Keyboard shortcuts (?)">Shortcuts</Button>
+          <Button variant="ghost" className={`${anyPhoto ? "" : "ml-auto "}hidden xl:inline-flex max-lg:app:!hidden`} onClick={() => setKeysHelp(true)} title="Keyboard shortcuts (?)">Shortcuts</Button>
         </div>
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Categories" className="hidden w-44 shrink-0 overflow-y-auto border-r border-line bg-bg p-2 xl:block">
@@ -439,12 +441,12 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
               </button>
             ))}
           </nav>
-          <div className="min-w-0 flex-1 overflow-y-auto bg-app p-4">
+          <div className="min-w-0 flex-1 overflow-y-auto bg-app p-4 max-lg:app:p-3 max-lg:app:pb-24">
             {/* On a 1024 px tablet the category list becomes a row of chips, leaving the width to the dishes. */}
-            <div className="-mx-4 -mt-4 mb-3 flex gap-1.5 overflow-x-auto border-b border-line bg-bg px-4 py-2 xl:hidden" role="group" aria-label="Categories">
+            <div className="-mx-4 -mt-4 mb-3 flex gap-1.5 overflow-x-auto border-b border-line bg-bg px-4 py-2 xl:hidden max-lg:app:-mx-3 max-lg:app:-mt-3 max-lg:app:gap-2 max-lg:app:px-3 max-lg:app:py-2.5" role="group" aria-label="Categories">
               {[{ id: "all", name: "All", items: [] as unknown[] }, ...data.categories].map((c) => (
                 <button key={c.id} type="button" onClick={() => { setCat(c.id); setQ(""); }}
-                  className={`h-8 shrink-0 rounded-full px-3 text-[13px] ring-1 ring-inset ${cat === c.id && !q ? "bg-heading font-medium text-bg ring-heading" : "text-ink ring-line-strong hover:bg-subtle"}`}>{c.name}</button>
+                  className={`h-8 shrink-0 rounded-full px-3 text-[13px] ring-1 ring-inset max-lg:app:h-9 max-lg:app:px-4 max-lg:app:text-[14px] ${cat === c.id && !q ? "bg-heading font-medium text-bg ring-heading" : "text-ink ring-line-strong hover:bg-subtle"}`}>{c.name}</button>
               ))}
             </div>
             {items.length === 0 ? <p className="py-16 text-center text-sm text-muted">No items match.</p> : (
@@ -483,12 +485,24 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
         </div>
       </div>
 
+      {/* Android phones: the ticket's summary bar over the menu, and the dimmed menu behind the open ticket. */}
+      {!sheet && (lines.length > 0 || o) && (
+        <button type="button" onClick={() => setSheet(true)}
+          className="fixed inset-x-3 bottom-[80px] z-20 hidden h-14 items-center gap-3 rounded-[14px] bg-brand px-4 text-brand-ink shadow-pop max-lg:app:flex">
+          <span className="flex h-7 min-w-7 items-center justify-center rounded-lg bg-white/20 px-1.5 font-bold tabular-nums">{lines.reduce((n, l) => n + l.quantity, 0) || (o?.items.length ?? 0)}</span>
+          <span className="flex-1 truncate text-left text-[16px] font-semibold">{o ? (lines.length ? `Adding to #${o.number}` : `Order #${o.number}`) : "View ticket"}</span>
+          <span className="text-[16px] font-bold tabular-nums">{money(lines.length || !o ? newTotal : o.total, cur)}</span>
+        </button>
+      )}
+      {sheet && <div className="fixed inset-0 z-40 hidden bg-black/45 max-lg:app:block" onClick={() => setSheet(false)} aria-hidden="true" />}
+
       {/* ticket */}
-      <aside className="flex w-[330px] shrink-0 flex-col border-l border-line bg-bg xl:w-[380px]">
+      <aside className={`flex w-[330px] shrink-0 flex-col border-l border-line bg-bg xl:w-[380px] max-lg:app:fixed max-lg:app:inset-x-0 max-lg:app:top-14 max-lg:app:bottom-0 max-lg:app:z-50 max-lg:app:w-auto max-lg:app:rounded-t-[20px] max-lg:app:border-l-0 max-lg:app:shadow-pop ${sheet ? "" : "max-lg:app:hidden"}`}>
         <header className="border-b border-line px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-semibold text-heading">{title}</h2>
             {o && <Badge tone={ORDER_STATUS[o.status]?.tone}>{ORDER_STATUS[o.status]?.label}</Badge>}
+            <button type="button" onClick={() => setSheet(false)} aria-label="Close ticket" className="-mr-2 ml-auto hidden size-11 items-center justify-center rounded-full text-heading hover:bg-hover max-lg:app:flex"><IconClose className="size-5" /></button>
           </div>
           <p className="text-[13px] text-muted">
             {o ? <>#{o.number} · {o.source === "qr" ? "QR order" : o.source === "online" ? "Online" : "POS"} · {sinceLabel(minsSince(now, o.createdAt))}</> : "Tap items to add them."}
@@ -562,9 +576,9 @@ function Ticket({ data, offline, till, target, setTarget, onClose, reloadFloor, 
                 {lines.map((l) => (
                   <li key={l.key} className="flex items-center gap-2 text-sm">
                     <div className="flex shrink-0 items-center rounded-md ring-1 ring-line">
-                      <button type="button" className="flex size-8 items-center justify-center text-base text-muted hover:bg-subtle hover:text-heading" aria-label="One less" onClick={() => changeLines((ls) => ls.flatMap((x) => (x.key === l.key ? (x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []) : [x])))}>−</button>
+                      <button type="button" className="flex size-8 items-center justify-center text-base text-muted hover:bg-subtle hover:text-heading max-lg:app:size-11 max-lg:app:text-xl" aria-label="One less" onClick={() => changeLines((ls) => ls.flatMap((x) => (x.key === l.key ? (x.quantity > 1 ? [{ ...x, quantity: x.quantity - 1 }] : []) : [x])))}>−</button>
                       <span className="w-6 text-center font-semibold tabular-nums">{l.quantity}</span>
-                      <button type="button" className="flex size-8 items-center justify-center text-base text-muted hover:bg-subtle hover:text-heading" aria-label="One more" onClick={() => changeLines((ls) => ls.map((x) => (x.key === l.key ? { ...x, quantity: Math.min(99, x.quantity + 1) } : x)))}>+</button>
+                      <button type="button" className="flex size-8 items-center justify-center text-base text-muted hover:bg-subtle hover:text-heading max-lg:app:size-11 max-lg:app:text-xl max-lg:app:text-brand" aria-label="One more" onClick={() => changeLines((ls) => ls.map((x) => (x.key === l.key ? { ...x, quantity: Math.min(99, x.quantity + 1) } : x)))}>+</button>
                     </div>
                     <span className="min-w-0 flex-1">
                       <span className="text-heading">{l.name}</span>

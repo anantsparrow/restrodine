@@ -350,7 +350,10 @@ function FoundCard({ data, branch, onAdd, onReload }: { data: Data | null | unde
     setTimeout(() => { onReload(); setSearching(false); }, 8000);
   }
   return (
-    <Card flush title="Printers found" description="Printers the Restrodine for Windows computer can reach: installed in Windows (USB) or answering on your network. Add one to print to it."
+    <Card flush title="Printers found" description={<>
+      <span className="app:hidden">Printers the Restrodine for Windows computer can reach: installed in Windows (USB) or answering on your network. Add one to print to it.</span>
+      <span className="hidden app:inline">Printers this phone can reach: Bluetooth printers paired in the phone&apos;s Bluetooth settings, printers on its USB port, and printers answering on your Wi-Fi. Add one to print to it.</span>
+    </>}
       actions={desktop ? <Button onClick={() => void search()} busy={searching}>Search again</Button> : undefined}>
       <div className="overflow-x-auto">
         <table className="data-table in-card">

@@ -114,6 +114,9 @@ export function DesktopSync() {
     ? s.pending > 0 ? `Offline · ${plural(s.pending, "change", "changes")} to send` : "Offline"
     : sending ? `Sending ${s.pending}…` : preparing ? "Getting ready for offline…" : s.syncing ? "Syncing…" : s.registered ? "Online · ready offline" : "Offline not set up";
 
+  // The Android phone header is narrow: a short word with the dot, the rest in the panel it opens.
+  const short = s.updateNeeded || s.failed.length > 0 ? "Check" : offline ? (s.pending > 0 ? `Offline · ${s.pending}` : "Offline") : sending ? "Sending" : s.syncing ? "Syncing" : preparing ? "Getting ready" : s.registered ? "Online" : "Online only";
+
   let summary: string;
   if (s.mode === "down") summary = `No internet, and ${here} has no offline copy yet. Connect once and sign in to set it up.`;
   else if (offline) summary = "Working offline. Bills, kitchen tickets and the cash register work as usual and go online when the internet is back. Menu, staff and settings can be viewed but not changed.";
@@ -130,12 +133,13 @@ export function DesktopSync() {
   return (
     <div ref={box} className="relative">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} title="Connection and sync"
-        className="inline-flex h-8 items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-heading ring-1 ring-inset ring-line hover:bg-subtle">
+        className="inline-flex h-8 items-center gap-2 rounded-md px-2.5 text-[13px] font-medium text-heading ring-1 ring-inset ring-line hover:bg-subtle max-lg:app:h-10 max-lg:app:rounded-full max-lg:app:px-3.5">
         <span className={`h-2 w-2 rounded-full ${tone}`} aria-hidden="true" />
-        {label}
+        <span className="max-lg:app:hidden">{label}</span>
+        <span className="hidden max-lg:app:inline">{short}</span>
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-1.5 w-[340px] rounded-lg bg-bg p-4 text-sm shadow-pop" role="dialog" aria-label="Connection and sync">
+        <div className="absolute right-0 top-full z-50 mt-1.5 w-[340px] max-w-[calc(100vw-24px)] rounded-lg bg-bg p-4 text-sm shadow-pop" role="dialog" aria-label="Connection and sync">
           <p className="text-ink">{summary}</p>
           {latest && newerVersion(latest, s.version) && !s.updateNeeded && (
             <p className="mt-2 text-[13px] text-ink">Version {latest} of this app is out. <Link href="/app/apps" className="font-medium text-brand hover:underline" onClick={() => setOpen(false)}>Get it</Link></p>

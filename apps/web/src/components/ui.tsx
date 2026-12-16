@@ -80,12 +80,12 @@ export function Badge({ tone = "neutral", children, title }: { tone?: Tone; chil
 /* ---------- Page structure */
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
+    <div className="mb-8 flex flex-wrap items-start justify-between gap-4 max-lg:app:mb-5 max-lg:app:gap-3">
       <div className="min-w-0">
-        <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em]">{title}</h1>
+        <h1 className="text-[28px] font-bold leading-9 tracking-[-0.01em] rd-page-title max-lg:app:text-[22px] max-lg:app:leading-7">{title}</h1>
         {description && <p className="mt-1 text-sm text-muted">{description}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2 pt-1">{actions}</div>}
+      {actions && <div className="flex items-center gap-2 pt-1 max-lg:app:w-full max-lg:app:flex-wrap max-lg:app:pt-0">{actions}</div>}
     </div>
   );
 }
@@ -295,12 +295,12 @@ export function Card({ title, description, actions, children, className = "", fl
   return (
     <section className={`min-w-0 overflow-hidden rounded-[10px] bg-bg shadow-card ring-1 ring-line ${className}`}>
       {(title || actions) && (
-        <header className="flex min-h-[52px] items-center justify-between gap-3 border-b border-line px-5 py-3">
-          <div className="min-w-0">
+        <header className="flex min-h-[52px] items-center justify-between gap-3 border-b border-line px-5 py-3 max-lg:app:flex-wrap max-lg:app:px-4">
+          <div className="min-w-0 max-lg:app:min-w-[60%] max-lg:app:flex-1">
             <h2 className="text-sm font-semibold text-heading">{title}</h2>
             {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
           </div>
-          {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+          {actions && <div className="flex shrink-0 items-center gap-2 max-lg:app:w-full max-lg:app:shrink max-lg:app:flex-wrap max-lg:app:[&>*]:flex-wrap">{actions}</div>}
         </header>
       )}
       <div className={flush ? "" : "p-5"}>{children}</div>

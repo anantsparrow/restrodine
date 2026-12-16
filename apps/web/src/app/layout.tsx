@@ -15,7 +15,12 @@ export const viewport: Viewport = { themeColor: "#0e7470" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`} suppressHydrationWarning>
+      <head>
+        {/* The Android app's WebView names itself in its user agent: its phone layout ("app:" styles) switches on
+            before anything is drawn. Nothing changes on the website or in the Windows app. */}
+        <script dangerouslySetInnerHTML={{ __html: `if(/RestrodineAndroid\\//.test(navigator.userAgent))document.documentElement.setAttribute("data-app","android")` }} />
+      </head>
       <body className="min-h-screen bg-bg text-ink">{children}</body>
     </html>
   );

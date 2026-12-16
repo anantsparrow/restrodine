@@ -119,21 +119,29 @@ export function discardOffline(ref: string) {
   writeOutbox(readOutbox().filter((x) => x.ref !== ref));
 }
 
+/**
+ * The Android app's screens always reach the phone's own engine, which keeps billing and printing (Bluetooth,
+ * USB and Wi-Fi printers) with no internet or no network at all. So there the phone having no network isn't
+ * "offline" for the POS: it carries on through the engine, and only a request that fails says so.
+ */
+const inAndroidApp = () => typeof navigator !== "undefined" && /RestrodineAndroid\//.test(navigator.userAgent);
+const isOnline = () => inAndroidApp() || navigator.onLine;
+
 /** Online state, waiting orders, and a sync every 20 seconds and whenever the connection comes back. */
 export function useOffline(restaurantId: string) {
   const [online, setOnline] = useState(true);
   const [outbox, setOutbox] = useState<OfflineOrder[]>([]);
   const refresh = useCallback(() => setOutbox(readOutbox().filter((x) => x.restaurantId === restaurantId)), [restaurantId]);
   useEffect(() => {
-    setOnline(navigator.onLine);
+    setOnline(isOnline());
     refresh();
     listeners.add(refresh);
     const up = () => { setOnline(true); void syncOutbox(restaurantId); };
-    const down = () => setOnline(false);
+    const down = () => setOnline(isOnline());
     window.addEventListener("online", up);
     window.addEventListener("offline", down);
-    const t = setInterval(() => { if (navigator.onLine && readOutbox().length) void syncOutbox(restaurantId); }, 20_000);
-    if (navigator.onLine && readOutbox().length) void syncOutbox(restaurantId);
+    const t = setInterval(() => { if (isOnline() && readOutbox().length) void syncOutbox(restaurantId); }, 20_000);
+    if (isOnline() && readOutbox().length) void syncOutbox(restaurantId);
     return () => {
       listeners.delete(refresh);
       window.removeEventListener("online", up);

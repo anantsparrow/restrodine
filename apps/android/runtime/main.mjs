@@ -349,6 +349,17 @@ function route(req, res) {
   if (rest.startsWith("/__edge")) return sendJSON(res, 404, { error: { code: "not_found", message: "Not found." } });
   const isMedia = req.method === "GET" && rest.startsWith("/media/");
   const useEdge = state.mode === "edge" || (state.mode === "down" && state.edge?.ready);
+  // Starting with no internet, the screens are up a few seconds before this phone's copy is. A request in
+  // that gap waits for the copy (up to 20 s) instead of failing, so the first page loads offline too.
+  if ((state.mode === "down" || state.mode === "starting") && !state.edge?.ready && !req.__waited) {
+    req.__waited = true;
+    const until = Date.now() + 20000;
+    const tick = () => {
+      if (state.edge?.ready || state.mode === "cloud" || state.mode === "edge" || Date.now() > until) return route(req, res);
+      setTimeout(tick, 250);
+    };
+    return void setTimeout(tick, 250);
+  }
   if (state.mode === "down" && !state.edge?.ready) {
     if (isMedia && serveMediaFromCache(req, res)) return;
     return sendJSON(res, 503, { error: { code: "offline", message: "No internet. Connect once and sign in so this phone can keep a copy of your restaurant for offline billing." } });

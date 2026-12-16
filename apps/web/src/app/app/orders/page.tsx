@@ -113,7 +113,7 @@ export default function OrdersPage() {
         </span>}
         actions={<>
           <label className="flex items-center gap-2 text-[13px] text-muted"><Switch checked={sound} onChange={(v) => { setSound(v); localStorage.setItem("rd_order_sound", v ? "on" : "off"); if (v) chime(); }} label="Sound for new orders" />Sound</label>
-          <Segmented label="View" value={view} onChange={setView} options={[{ value: "board", label: "Board" }, { value: "today", label: "Today" }, { value: "closed", label: "Closed" }]} />
+          <div className="max-lg:app:order-first max-lg:app:w-full max-lg:app:[&>*]:flex max-lg:app:[&_button]:h-10 max-lg:app:[&_button]:flex-1"><Segmented label="View" value={view} onChange={setView} options={[{ value: "board", label: "Board" }, { value: "today", label: "Today" }, { value: "closed", label: "Closed" }]} /></div>
         </>}
       />
 
@@ -152,7 +152,7 @@ export default function OrdersPage() {
                   <span className="text-[12px] text-muted tabular-nums">{list.length}</span>
                 </header>
                 <div className="space-y-2">
-                  {list.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-faint">Nothing here</p>}
+                  {list.length === 0 && <p className="px-2 py-6 text-center text-[13px] text-faint max-lg:app:py-1 max-lg:app:text-left">Nothing here</p>}
                   {list.map((o) => (
                     <OrderCard key={o.id} o={o} now={now} busy={busy === o.id} manage={manage} takePay={takePay} pos={can(me, "pos.use")}
                       onNext={() => void advance(o, NEXT[o.status].status)} onCancel={() => setCancelling(o)} onPaid={(m) => void paid(o, m)} />
@@ -245,7 +245,7 @@ function TodayList({ orders, now }: { orders: Order[]; now: number }) {
   const unpaid = done.filter((o) => o.paymentStatus !== "paid").reduce((s, o) => s + o.total, 0);
   return (
     <Card flush title={`${orders.length} order${orders.length === 1 ? "" : "s"} today`} description={`${money(sales, cur)} ordered · ${money(unpaid, cur)} still unpaid`}>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto max-lg:app:hidden">
         <table className="data-table in-card">
           <thead><tr><th>Order</th><th>Table</th><th>Items</th><th>Status</th><th>Payment</th><th className="text-right">Total</th><th className="text-right">Placed</th><th className="w-10" /></tr></thead>
           <tbody>
@@ -264,7 +264,33 @@ function TodayList({ orders, now }: { orders: Order[]; now: number }) {
           </tbody>
         </table>
       </div>
+      <PhoneRows orders={orders} now={now} />
     </Card>
+  );
+}
+
+/** On an Android phone a list of orders is cards, not a table. */
+function PhoneRows({ orders, now, empty }: { orders: Order[]; now?: number; empty?: string }) {
+  return (
+    <ul className="hidden divide-y divide-line max-lg:app:block">
+      {orders.length === 0 && empty && <li className="px-4 py-8 text-center text-sm text-muted">{empty}</li>}
+      {orders.map((o) => (
+        <li key={o.id} className="px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="text-[16px] font-semibold text-heading">{o.table ?? (o.type === "delivery" ? "Delivery" : "Takeaway")}</span>
+            <span className="text-[13px] text-muted tabular-nums">#{o.number}</span>
+            <span className="ml-auto">{o.status === "cancelled" ? <Badge tone="bad">Cancelled</Badge> : <Badge tone={o.status === "completed" ? "ok" : "neutral"}>{STATUS_LABEL[o.status]}</Badge>}</span>
+          </div>
+          <p className="mt-1 line-clamp-2 text-[14px] text-ink">{o.items.map((l) => `${l.name} ×${l.quantity}`).join(", ")}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-heading tabular-nums">{money(o.total, o.currency)}</span>
+            <span className="text-[13px] text-muted tabular-nums">· {new Date(o.createdAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}{now !== undefined && mins(now, o.createdAt) < 60 ? ` · ${since(mins(now, o.createdAt))}` : ""}</span>
+            <PayBadge o={o} />
+            {o.status !== "cancelled" && <span className="ml-auto"><PrintBillButton o={o} /></span>}
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -296,11 +322,11 @@ function ClosedList({ orders, day, setDay, loading }: { orders: Order[]; day: st
   return (
     <Card flush title={`${closed.length} closed order${closed.length === 1 ? "" : "s"}${orders.length > closed.length ? ` · ${orders.length - closed.length} cancelled` : ""}`}
       description={cur ? `${money(sales, cur)} in closed orders on this day` : "Orders closed or cancelled on this day. Print any bill again."}
-      actions={<div className="flex items-center gap-2">
-        <Input type="search" aria-label="Find an order" placeholder="Order #, table, guest" value={q} onChange={(e) => setQ(e.target.value)} className="w-48" />
-        <Input type="date" aria-label="Day" value={day} max={localDay()} onChange={(e) => e.target.value && setDay(e.target.value)} className="w-40" />
+      actions={<div className="flex items-center gap-2 max-lg:app:w-full">
+        <Input type="search" aria-label="Find an order" placeholder="Order #, table, guest" value={q} onChange={(e) => setQ(e.target.value)} className="w-48 max-lg:app:min-w-0 max-lg:app:flex-1" />
+        <Input type="date" aria-label="Day" value={day} max={localDay()} onChange={(e) => e.target.value && setDay(e.target.value)} className="w-40 max-lg:app:w-[150px]" />
       </div>}>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto max-lg:app:hidden">
         <table className="data-table in-card">
           <thead><tr><th>Order</th><th>Table</th><th>Items</th><th>Status</th><th>Payment</th><th className="text-right">Total</th><th className="text-right">Placed</th><th className="w-10" /></tr></thead>
           <tbody>
@@ -321,6 +347,8 @@ function ClosedList({ orders, day, setDay, loading }: { orders: Order[]; day: st
           </tbody>
         </table>
       </div>
+      {loading && !orders.length ? <p className="hidden py-8 text-center text-sm text-muted max-lg:app:block">Loading…</p>
+        : <PhoneRows orders={list} empty={orders.length ? "No closed order matches that." : "No closed orders on this day."} />}
     </Card>
   );
 }

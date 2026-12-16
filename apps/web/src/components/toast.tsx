@@ -18,7 +18,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <Ctx.Provider value={push}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed bottom-5 right-5 z-[60] flex w-[360px] max-w-[calc(100vw-40px)] flex-col gap-2">
+      <div aria-live="polite" className="pointer-events-none fixed bottom-5 right-5 z-[60] flex w-[360px] max-lg:app:bottom-[84px] max-lg:app:left-3 max-lg:app:right-3 max-lg:app:w-auto max-lg:app:max-w-none max-w-[calc(100vw-40px)] flex-col gap-2">
         {toasts.map((t) => (
           <div key={t.id} className="pointer-events-auto flex items-start gap-2.5 rounded-lg bg-heading px-3.5 py-3 text-sm text-bg shadow-pop">
             <span className={`mt-0.5 ${t.tone === "bad" ? "text-[#ff8f9e]" : t.tone === "ok" ? "text-[#7be3a8]" : "text-bg"}`}>{t.tone === "bad" ? <IconClose /> : <IconCheck />}</span>
