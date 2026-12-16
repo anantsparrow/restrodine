@@ -124,7 +124,7 @@ export function discardOffline(ref: string) {
  * USB and Wi-Fi printers) with no internet or no network at all. So there the phone having no network isn't
  * "offline" for the POS: it carries on through the engine, and only a request that fails says so.
  */
-const inAndroidApp = () => typeof navigator !== "undefined" && /RestrodineAndroid\//.test(navigator.userAgent);
+export const inAndroidApp = () => typeof navigator !== "undefined" && /RestrodineAndroid\//.test(navigator.userAgent);
 const isOnline = () => inAndroidApp() || navigator.onLine;
 
 /** Online state, waiting orders, and a sync every 20 seconds and whenever the connection comes back. */

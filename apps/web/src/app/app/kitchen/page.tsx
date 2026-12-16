@@ -5,6 +5,8 @@ import { IconExpand, IconPrint } from "@/components/icons";
 import { useToast } from "@/components/toast";
 import { Button, Segmented, Select, Skeleton, Switch } from "@/components/ui";
 import { api, useApi } from "@/lib/client";
+import { inAndroidApp } from "@/lib/offline";
+import { printKot } from "@/lib/print";
 import { type Kot, chime, minsSince, useLive, useNow } from "@/lib/orders";
 
 import { StationsDialog } from "./stations";
@@ -93,7 +95,7 @@ export default function KitchenPage() {
     <div ref={root} className="min-h-full bg-app [&:fullscreen]:overflow-y-auto [&:fullscreen]:p-6">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] leading-tight font-semibold tracking-tight text-heading">Kitchen</h1>
+          <h1 className="rd-page-title text-[28px] leading-tight font-semibold tracking-tight text-heading">Kitchen</h1>
           <p className="mt-1 flex items-center gap-2 text-sm text-muted">
             <span className={`size-2 rounded-full ${live === "live" ? "bg-ok" : "bg-warn"}`} aria-hidden="true" />
             {active.length ? `${count("new")} waiting · ${count("preparing")} cooking` : "All caught up"}
@@ -108,7 +110,7 @@ export default function KitchenPage() {
             </Select>
           )}
           {data.branches.length > 1 && <Select aria-label="Branch" value={data.branchId} onChange={(e) => setBranchId(e.target.value)} className="w-auto">{data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>}
-          <Segmented label="Show" value={filter} onChange={setFilter} options={[{ value: "all", label: `All ${active.length}` }, { value: "new", label: `Waiting ${count("new")}` }, { value: "preparing", label: `Cooking ${count("preparing")}` }]} />
+          <div className="max-lg:app:w-full max-lg:app:[&>*]:flex max-lg:app:[&_button]:h-10 max-lg:app:[&_button]:flex-1"><Segmented label="Show" value={filter} onChange={setFilter} options={[{ value: "all", label: `All ${active.length}` }, { value: "new", label: `Waiting ${count("new")}` }, { value: "preparing", label: `Cooking ${count("preparing")}` }]} /></div>
           <label className="flex items-center gap-2 text-[13px] text-muted"><Switch checked={dark} onChange={(v) => { setDark(v); localStorage.setItem("rd_kitchen_dark", v ? "on" : "off"); }} label="Dark screen" />Dark</label>
           <label className="flex items-center gap-2 text-[13px] text-muted"><Switch checked={sound} onChange={(v) => { setSound(v); localStorage.setItem("rd_kitchen_sound", v ? "on" : "off"); if (v) chime(); }} label="Sound for new tickets" />Sound</label>
           {canSetup && <Button onClick={() => setSetup(true)}>Stations</Button>}
@@ -158,7 +160,7 @@ export default function KitchenPage() {
                   ))}
                 </ul>
                 <footer className="flex gap-2 border-t border-line p-2.5">
-                  <a href={`/app/kots/${k.id}/print`} target="_blank" rel="noreferrer" aria-label="Print ticket" className="flex h-10 w-10 items-center justify-center rounded-md text-muted ring-1 ring-line hover:bg-subtle hover:text-heading"><IconPrint /></a>
+                  <a href={`/app/kots/${k.id}/print`} target="_blank" rel="noreferrer" aria-label="Print ticket" onClick={(e) => { if (!inAndroidApp()) return; e.preventDefault(); void printKot(k.id).then((m) => toast(m)).catch((er: Error) => toast(er.message, "bad")); }} className="flex h-10 w-10 items-center justify-center rounded-md text-muted ring-1 ring-line hover:bg-subtle hover:text-heading"><IconPrint /></a>
                   {k.status === "new" ? (
                     <>
                       <Button size="lg" className="flex-1" onClick={() => void move(k, "preparing")}>Start</Button>

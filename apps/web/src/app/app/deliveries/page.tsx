@@ -94,7 +94,7 @@ export default function DeliveriesPage() {
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] leading-tight font-semibold tracking-tight text-heading">Deliveries</h1>
+          <h1 className="rd-page-title text-[28px] leading-tight font-semibold tracking-tight text-heading">Deliveries</h1>
           <p className="mt-1 flex items-center gap-2 text-sm text-muted">
             <span className={`size-2 rounded-full ${live === "live" ? "bg-ok" : "bg-warn"}`} aria-hidden="true" />
             {data.settings.enabled ? `Guests can order delivery online · fee ${money(data.settings.fee, cur)}${data.settings.freeAbove != null ? `, free over ${money(data.settings.freeAbove, cur)}` : ""}` : "Online delivery orders are off. Take delivery orders in the POS."}

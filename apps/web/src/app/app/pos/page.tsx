@@ -96,7 +96,7 @@ function Pos() {
     <div>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[28px] leading-tight font-semibold tracking-tight text-heading">POS</h1>
+          <h1 className="rd-page-title text-[28px] leading-tight font-semibold tracking-tight text-heading">POS</h1>
           <p className="mt-1 flex items-center gap-2 text-sm text-muted">
             <span className={`size-2 rounded-full ${live === "live" ? "bg-ok" : "bg-warn"}`} aria-hidden="true" />
             {busy} of {data.tables.length} tables seated · {takeaway.length} takeaway{canDeliver ? ` · ${deliveries.length} delivery` : ""} open
